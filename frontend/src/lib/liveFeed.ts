@@ -7,24 +7,9 @@
 // - Reconnects with exponential backoff + jitter; also reconnects when the tab comes back
 //   online or visible, and if the socket goes silent longer than expected.
 
-export type Ball = {
-  type: 'ball'
-  seq: number
-  matchId: string
-  game: number
-  innings: number
-  over: number
-  ball: number
-  label: string
-  runs: number
-  event: 'FOUR' | 'SIX' | 'WICKET' | null
-  marker: string | null
-  battingTeam: string
-  batter: { id: number; name: string }
-  bowler: { id: number; name: string }
-  score: { runs: number; wickets: number; overs: string; runRate: number }
-  [k: string]: unknown
-}
+import type { Ball } from './cricket'
+
+export type { Ball }
 
 export type FeedStatus = 'connecting' | 'live' | 'reconnecting' | 'offline'
 

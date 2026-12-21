@@ -17,7 +17,7 @@ from app.cricket.simulator import Simulator
 from app.db import make_engine, make_sessionmaker
 from app.realtime.bus import LocalBus, RedisBus
 from app.realtime.hub import Hub, dumps
-from app.routes import ai, auth, chat, matches, predictions, ws
+from app.routes import account, ai, auth, chat, matches, passkeys, predictions, ws
 from app.routes.ai import ensure_summaries
 from app.seed import ensure_admin
 from app.services.predictions import leaderboard
@@ -161,7 +161,7 @@ def create_app() -> FastAPI:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=settings.cors_origin_list,
-            allow_methods=["GET", "POST"],
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
             allow_headers=["Authorization", "Content-Type"],
         )
 
@@ -178,6 +178,8 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(auth.router)
+    app.include_router(account.router)
+    app.include_router(passkeys.router)
     app.include_router(matches.router)
     app.include_router(predictions.router)
     app.include_router(chat.router)

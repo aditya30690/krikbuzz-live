@@ -14,7 +14,8 @@ from app.seed import ensure_admin
 
 pytestmark = pytest.mark.anyio
 PW = "fan-password-123"
-USER_KEYS = {"id", "email", "name", "role", "createdAt"}
+# Phase 7 added profile fields; the original five are unchanged.
+USER_KEYS = {"id", "email", "name", "role", "createdAt", "favoriteTeam", "avatar", "prefs"}
 
 
 async def signup(client, email, password=PW, name="Test Fan", **extra):

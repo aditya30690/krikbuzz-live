@@ -52,7 +52,7 @@ def normalise_db_url(raw: str) -> tuple[URL, dict]:
         query.pop(libpq_only, None)
     url = url.set(query=query)
 
-    connect_args: dict = {"timeout": 10}
+    connect_args: dict = {"timeout": 20}  # Neon cold starts can take several seconds
     if (url.host or "") not in _LOCAL_HOSTS or sslmode not in (None, "disable"):
         connect_args["ssl"] = ssl.create_default_context()  # verify-full
     return url, connect_args

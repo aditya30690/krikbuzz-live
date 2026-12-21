@@ -15,7 +15,9 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 def _auth_response(user: User) -> dict:
     s = get_settings()
-    token = create_access_token(user.id, user.role, s.jwt_secret, s.jwt_ttl_minutes)
+    token = create_access_token(
+        user.id, user.role, s.jwt_secret, s.jwt_ttl_minutes, user.token_version
+    )
     return AuthOut(token=token, user=UserOut.model_validate(user)).model_dump(
         mode="json", by_alias=True
     )

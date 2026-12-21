@@ -49,6 +49,19 @@ class Settings(BaseSettings):
 
     # AI providers (used from Phase 6)
     groq_api_key: str = ""
+    # Outgoing email (password reset). Any SMTP provider works, e.g. Gmail with an app password
+    # (smtp.gmail.com:587) or Brevo (smtp-relay.brevo.com:587). Unset -> reset returns 503.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_ssl: bool = False  # True for implicit TLS (port 465); otherwise STARTTLS is required
+    mail_from: str = ""
+    public_url: str = "http://localhost:5173"  # used in emailed links
+    # WebAuthn passkeys: the RP ID is the site's domain; origins are the exact page origins.
+    webauthn_rp_id: str = "localhost"
+    webauthn_rp_name: str = "Krikbuzz Live"
+    webauthn_origins: str = "http://localhost:5173"
     gemini_api_key: str = ""
 
     @model_validator(mode="after")

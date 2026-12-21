@@ -1,0 +1,170 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { api } from './api'
+import type { Ball } from './cricket'
+import { openLiveFeed, type FeedStatus } from './liveFeed'
+
+export const MATCH_ID = 'demo'
+const KEEP = 1200 // balls kept in memory: the current and previous game
+
+export type MatchSnapshot = {
+  id: string
+  title: string
+  lastSeq: number
+  game: number
+  innings: number
+  status: 'live' | 'finished'
+  result: string | null
+  battingTeam: { name: string; short: string }
+  bowlingTeam: { name: string; short: string }
+  target: number | null
+  requiredRate: number | null
+}
+export type LiveEvent = { type: string; [k: string]: unknown }
+
+type LiveState = {
+  match: MatchSnapshot | null
+  balls: Ball[]
+  status: FeedStatus
+  loading: boolean
+  loadError: string | null
+  /** Seconds until the next automatic retry after a failed load, or null. */
+  retryIn: number | null
+  retry: () => void
+  teamName: (short: string) => string
+  otherTeam: (short: string) => string
+  subscribe: (fn: (e: LiveEvent) => void) => () => void
+  fx: Ball | null
+}
+
+const Ctx = createContext<LiveState | null>(null)
+
+export function LiveProvider({ children }: { children: ReactNode }) {
+  const [match, setMatch] = useState<MatchSnapshot | null>(null)
+  const [balls, setBalls] = useState<Ball[]>([])
+  const [status, setStatus] = useState<FeedStatus>('connecting')
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [fx, setFx] = useState<Ball | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [retryIn, setRetryIn] = useState<number | null>(null)
+  const failures = useRef(0)
+  const subs = useRef(new Set<(e: LiveEvent) => void>())
+  const liveRef = useRef(false)
+
+  const refreshMatch = useCallback(() => {
+    api<{ match: MatchSnapshot }>(`/api/matches/${MATCH_ID}`)
+      .then((r) => setMatch(r.match))
+      .catch(() => undefined)
+  }, [])
+
+  useEffect(() => {
+    let feed: ReturnType<typeof openLiveFeed> | null = null
+    let cancelled = false
+    let timer: number | undefined
+    let countdown: number | undefined
+    if (!failures.current) {
+      setLoading(true)
+      setLoadError(null)
+    }
+    Promise.all([
+      api<{ match: MatchSnapshot }>(`/api/matches/${MATCH_ID}`),
+      api<{ balls: Ball[]; lastSeq: number }>(`/api/matches/${MATCH_ID}/balls?limit=800`),
+    ])
+      .then(([m, b]) => {
+        if (cancelled) return
+        failures.current = 0
+        setRetryIn(null)
+        setLoadError(null)
+        setMatch(m.match)
+        setBalls(b.balls)
+        setLoading(false)
+        const since = b.balls.length ? b.balls[b.balls.length - 1].seq : b.lastSeq
+        feed = openLiveFeed({
+          matchId: MATCH_ID,
+          since,
+          onStatus: (s) => {
+            // A reconnect after a long gap may have crossed an innings: refresh team names.
+            if (s === 'live' && !liveRef.current) refreshMatch()
+            liveRef.current = s === 'live'
+            setStatus(s)
+          },
+          onBall: (ball) => {
+            setBalls((prev) => (prev.length >= KEEP ? [...prev.slice(-KEEP + 1), ball] : [...prev, ball]))
+            if (ball.marker === 'innings_end' || ball.marker === 'match_end') refreshMatch()
+            // Broadcast effects only for balls that are genuinely live, not replays.
+            if (ball.event && liveRef.current && (!ball.ts || Date.now() - ball.ts < 8000)) setFx(ball)
+          },
+          onEvent: (e) => subs.current.forEach((fn) => fn(e as LiveEvent)),
+        })
+      })
+      .catch((e: Error) => {
+        if (cancelled) return
+        // Server restarting or the database waking up: keep retrying with backoff.
+        const wait = Math.min(30, 2 ** failures.current++ * 2)
+        setLoading(false)
+        setLoadError(e.message)
+        setStatus('offline')
+        setRetryIn(wait)
+        countdown = window.setInterval(() => setRetryIn((s) => (s && s > 1 ? s - 1 : s)), 1000)
+        timer = window.setTimeout(() => setAttempt((a) => a + 1), wait * 1000)
+      })
+    const onOnline = () => {
+      if (!feed) setAttempt((a) => a + 1)
+    }
+    window.addEventListener('online', onOnline)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      window.clearInterval(countdown)
+      window.removeEventListener('online', onOnline)
+      feed?.close()
+    }
+  }, [attempt, refreshMatch])
+
+  const subscribe = useCallback((fn: (e: LiveEvent) => void) => {
+    subs.current.add(fn)
+    return () => {
+      subs.current.delete(fn)
+    }
+  }, [])
+
+  const value = useMemo<LiveState>(() => {
+    const names: Record<string, string> = {}
+    if (match) {
+      names[match.battingTeam.short] = match.battingTeam.name
+      names[match.bowlingTeam.short] = match.bowlingTeam.name
+    }
+    const codes = Object.keys(names)
+    return {
+      match,
+      balls,
+      status,
+      loading,
+      loadError,
+      retryIn,
+      retry: () => setAttempt((a) => a + 1),
+      teamName: (s) => names[s] ?? s,
+      otherTeam: (s) => codes.find((c) => c !== s) ?? '',
+      subscribe,
+      fx,
+    }
+  }, [match, balls, status, loading, loadError, retryIn, fx, subscribe])
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+export function useLive() {
+  const v = useContext(Ctx)
+  if (!v) throw new Error('useLive outside LiveProvider')
+  return v
+}
+
+/** Subscribe to non-ball WebSocket events (chat, leaderboard, summary). */
+export function useLiveEvent(type: string, fn: (e: LiveEvent) => void) {
+  const { subscribe } = useLive()
+  const ref = useRef(fn)
+  useEffect(() => {
+    ref.current = fn
+  })
+  useEffect(() => subscribe((e) => e.type === type && ref.current(e)), [subscribe, type])
+}

@@ -40,7 +40,9 @@ def needs_rehash(stored_hash: str) -> bool:
     return _hasher.check_needs_rehash(stored_hash)
 
 
-def create_access_token(user_id: uuid.UUID, role: str, secret: str, ttl_minutes: int) -> str:
+def create_access_token(
+    user_id: uuid.UUID, role: str, secret: str, ttl_minutes: int, version: int = 0
+) -> str:
     now = datetime.now(UTC)
     payload = {
         "sub": str(user_id),
@@ -48,6 +50,7 @@ def create_access_token(user_id: uuid.UUID, role: str, secret: str, ttl_minutes:
         "iss": JWT_ISSUER,
         "iat": now,
         "exp": now + timedelta(minutes=ttl_minutes),
+        "ver": version,  # session generation: bumped on password change/reset to revoke tokens
     }
     return jwt.encode(payload, secret, algorithm=JWT_ALG)
 

@@ -31,10 +31,13 @@ Exactly one instance (the holder of a lease in `match_state`) runs the simulator
 | AI provider chain per task: Groq first, Gemini fallback; overall time budget per request; 429 benches a model for `retry-after`; a daily reserve keeps shared models for Ask; keys absent → AI off, templates on | Free-tier quotas are never exceeded and AI outages degrade to labelled deterministic output, never to errors |
 | Moderation AI runs after the local filter with a 2.5 s budget and fails open | Chat stays responsive; unambiguous abuse is still always blocked by layer 1 |
 
-## Data model (migrations 0001 users, 0002 matches/match_state/games/balls, 0003 predictions/chat, 0004 commentary/innings_summaries)
+## Data model (migrations 0001 users, 0002 matches/match_state/games/balls, 0003 predictions/chat, 0004 commentary/innings_summaries, 0005 accounts/passkeys)
 | Table | Purpose / key constraints |
 |---|---|
-| `users` | email unique, argon2id hash, `role` CHECK in (`fan`,`admin`) |
+| `users` | email unique, argon2id hash, `role` CHECK in (`fan`,`admin`); `token_version` (JWT `ver`, bumped on password change/reset), `avatar` (data URL, CHECK ≤120 kB), `favorite_team`, `prefs` JSONB |
+| `password_resets` | SHA-256 token hash unique, expires_at, used_at (single use) |
+| `passkeys` | credential_id unique, public key, sign_count, transports |
+| `auth_challenges` | single-use WebAuthn challenges, 5-minute expiry |
 | `matches` | `id` slug PK (`demo`, seeded by migration) |
 | `match_state` | one row per match: `last_seq`, `game_no`, engine state (JSONB), `leader`/`lease_until`; the lock point for balls and (Phase 5) predictions |
 | `games` | PK `(match_id, game_no)`; batting_first, started/ended, result. Each loop of `demo` is a new game |
@@ -60,6 +63,11 @@ Exactly one instance (the holder of a lease in `match_state`) runs the simulator
 | POST | `/api/matches/:id/ask` | `{question}` | `{"answer":"..."}` |
 | GET | `/api/matches/:id/summaries` | — | `{"summaries":[...]}` (3 highlights each) |
 | POST | `/api/matches/:id/simulate` | admin only | 403 for fans |
+
+Account, password-reset and passkey routes are listed in the README; they add fields and routes without changing the contract above.
+
+## Frontend
+One WebSocket per tab (`lib/liveFeed.ts`: replay from `since`, dedupe, gap refill, backoff reconnect) feeds a React context; scorecards and charts are derived from stored balls only. If the API is unreachable the page retries with backoff and says so. FOUR/SIX/WICKET celebrations play inside the scoreboard (toggle stored per device and in the account). The landing's 3D scene is code-split and only loads on capable devices; still images rendered from it are reused as page art.
 
 Authenticated routes use `Authorization: Bearer <token>`. Errors are `{"detail": "..."}`.
 `over` is zero-based (ball `12.3` → `over: 12`, `ball: 3`). Bucket scoring: exact 10, adjacent 3, otherwise 0.

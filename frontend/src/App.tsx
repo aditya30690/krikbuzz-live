@@ -1,43 +1,73 @@
-import { useEffect, useState } from 'react'
-import { openLiveFeed, type Ball, type FeedStatus } from './lib/liveFeed'
+import { lazy, Suspense, useEffect } from 'react'
+import { ErrorBoundary, StateView, TopBar } from './components/ui'
+import { AuthProvider } from './lib/auth'
+import { LiveProvider } from './lib/live'
+import { usePath } from './lib/router'
+import Arena from './pages/Arena'
+import { AdminPage, AuthPage, ForgotPage, ProfilePage, ResetPage } from './pages/Account'
 
-// Interim shell (Phase 4): proves the live feed end to end.
-// The cinematic landing and broadcast arena replace this in Phase 7.
-export default function App() {
-  const [status, setStatus] = useState<FeedStatus>('connecting')
-  const [recent, setRecent] = useState<Ball[]>([])
+const Landing = lazy(() => import('./pages/Landing'))
 
+const TITLES: Record<string, string> = {
+  '/': 'Krikbuzz Live · every ball, live',
+  '/arena': 'Live Arena · Krikbuzz Live',
+  '/arena/stats': 'Match Analytics · Krikbuzz Live',
+  '/arena/predict': 'Prediction Arena · Krikbuzz Live',
+  '/arena/fans': 'Fan Zone · Krikbuzz Live',
+  '/arena/ask': 'Ask the Match · Krikbuzz Live',
+  '/login': 'Log in · Krikbuzz Live',
+  '/signup': 'Sign up · Krikbuzz Live',
+  '/forgot': 'Forgot password · Krikbuzz Live',
+  '/reset': 'Reset password · Krikbuzz Live',
+  '/profile': 'Profile · Krikbuzz Live',
+  '/admin': 'Admin · Krikbuzz Live',
+}
+
+function Routes() {
+  const path = usePath().replace(/\/+$/, '') || '/'
   useEffect(() => {
-    const feed = openLiveFeed({
-      matchId: 'demo',
-      onStatus: setStatus,
-      onBall: (b) => setRecent((r) => [b, ...r].slice(0, 6)),
-    })
-    return () => feed.close()
-  }, [])
-
-  const last = recent[0]
+    document.title = TITLES[path] ?? 'Krikbuzz Live'
+  }, [path])
+  if (path === '/')
+    return (
+      <Suspense fallback={<StateView kind="loading" title="Loading" />}>
+        <ErrorBoundary label="The landing page">
+          <Landing />
+        </ErrorBoundary>
+      </Suspense>
+    )
+  let body
+  if (path.startsWith('/arena')) body = <Arena tab={path in TITLES ? path : '/arena'} />
+  else if (path === '/login' || path === '/signup') body = <AuthPage mode={path === '/login' ? 'login' : 'signup'} key={path} />
+  else if (path === '/forgot') body = <ForgotPage />
+  else if (path === '/reset') body = <ResetPage />
+  else if (path === '/profile') body = <ProfilePage />
+  else if (path === '/admin') body = <AdminPage />
+  else
+    body = (
+      <main className="wrap" id="main">
+        <StateView kind="empty" title="Page not found" action={<a className="pill solid" href="/arena">Go to the Live Arena</a>} />
+      </main>
+    )
   return (
-    <main className="shell">
-      <p className="eyebrow">Real-time cricket match centre</p>
-      <h1>Krikbuzz Live</h1>
-      <p role="status" aria-live="polite">
-        Feed: <strong data-state={status === 'live' ? 'ok' : 'down'}>{status}</strong>
-        {last && (
-          <>
-            {' · '}
-            {last.battingTeam} {last.score.runs}/{last.score.wickets} ({last.score.overs}) · RR{' '}
-            {last.score.runRate}
-          </>
-        )}
-      </p>
-      <ol className="balls" aria-label="Recent deliveries">
-        {recent.map((b) => (
-          <li key={b.seq} data-event={b.event ?? undefined}>
-            <span>{b.label}</span> {b.bowler.name} to {b.batter.name}: <b>{b.event ?? b.runs}</b>
-          </li>
-        ))}
-      </ol>
-    </main>
+    <div className="page">
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
+      <TopBar />
+      <ErrorBoundary label="This page" key={path}>
+        {body}
+      </ErrorBoundary>
+    </div>
+  )
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <LiveProvider>
+        <Routes />
+      </LiveProvider>
+    </AuthProvider>
   )
 }

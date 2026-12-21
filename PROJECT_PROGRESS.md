@@ -12,7 +12,7 @@
 | 4 WS/Replay/Redis | Done | 12-21 |
 | 5 Predictions/Leaderboard/Chat | Done | 12-21 |
 | 6 AI | Done | 12-21 |
-| 7 Cinematic frontend | Next | |
+| 7 Cinematic frontend + accounts | Done | 12-21 |
 | 8 Bonus (push, PWA, voice) | — | |
 | 9 Testing/Audit | — | |
 | 10 Deploy/Docs/Submit | — | |
@@ -68,7 +68,13 @@
 - Alembic head `0004` (commentary, innings_summaries). Code in `app/ai/` (llm, commentary, facts, ask, summary), `app/routes/ai.py`, AI layer in `services/moderation.py`. Simulator: `annotate` hook inside the ball transaction, `snapshot` after commit, `ts` stamped after commit.
 - Groq: 100 RPD + 8K TPM per model (headers). Commentary BATCH 90 → ~384 calls/day; Groq covers ~190, Gemini the rest, else labelled templates. Tests blank the AI keys.
 
+## Phase 7 facts
+- Alembic head `0005` (users.token_version/avatar/favorite_team/prefs, password_resets, passkeys, auth_challenges). New routes: `routes/account.py` (PATCH /api/auth/me, /password, /forgot, /reset, /me/stats), `routes/passkeys.py` (WebAuthn via `webauthn` 3.1). JWT carries `ver`; bumping `token_version` revokes old sessions.
+- Email: `services/mailer.py` (SMTP). Not configured locally → /forgot answers 503 honestly. Keys in `.env.example`.
+- Frontend: React 19 + three.js landing (`src/three/`), pages in `src/pages/`, design system in `src/index.css` (mobile-first). Stills rendered from our own 3D scene: `public/img/{stadium,aerial,ball}.webp` (205 KB total). `scripts/shots.mjs` = headless Edge screenshots + overflow + link-click probe (output in git-ignored `.tmp/`).
+
 ## Verified
+- Phase 7: 454 passed (7 new account/passkey tests incl. a software authenticator: register, login, replay, wrong origin, forged signature). ruff clean; tsc clean; oxlint 0 errors; build OK (main JS 93 KB gzip; three.js 147 KB gzip, landing only). Screens checked at 320/375/390/430/768/1024/1440/1920 + 844×390 landscape, light and dark: no horizontal overflow; nav link probe: every visible link is the topmost element. Live SIX via admin simulate shows the in-scoreboard celebration.
 - Phase 6: 447 passed (14 AI tests). Live, real keys, ~10 requests: commentary 71/90 grounded in 2.7 s, Ask via AI verified, moderation flagged a threat in 0.2 s, summary rewritten with numbers intact, real server stored AI lines on live balls.
 - Phase 1: health contract, builds, lint.
 - Phase 5: 433 passed (tests ran against real Redis Cloud for bus + limiter).
@@ -83,5 +89,7 @@
 3. GitHub remote not yet confirmed (user to create repo and push).
 4. Gemini free daily limit unpublished for this account; if both providers are exhausted, commentary falls back to labelled templates (by design).
 
+5. Password-reset email needs SMTP settings (see README); passkeys in production need WEBAUTHN_RP_ID/ORIGINS for the real domain.
+
 ## Next step
-Phase 7: cinematic frontend per the reference-video notes (score, ball feed with commentary, predictions, leaderboard, chat, Ask, summaries).
+Phase 8: wicket push notifications, installable PWA with offline scorecard, voice Ask.

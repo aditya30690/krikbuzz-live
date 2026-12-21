@@ -54,6 +54,9 @@ class UserOut(BaseModel):
     name: str
     role: str
     created_at: datetime = Field(serialization_alias="createdAt")
+    favorite_team: str | None = Field(default=None, serialization_alias="favoriteTeam")
+    avatar: str | None = None
+    prefs: dict = Field(default_factory=dict)
 
 
 class AuthOut(BaseModel):

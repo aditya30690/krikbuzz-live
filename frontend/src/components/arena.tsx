@@ -1,0 +1,659 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { api } from '../lib/api'
+import { ballChip, game, oversStr, rate, type Ball, type Innings } from '../lib/cricket'
+import { MATCH_ID, useLive, useLiveEvent } from '../lib/live'
+import { useCelebrations } from '../lib/prefs'
+import { useReducedMotion } from '../lib/theme'
+import { Crest, Icon, teamColor } from './brand'
+import { StateView, StatusDot } from './ui'
+
+export function useCurrentGame() {
+  const { balls } = useLive()
+  return useMemo(() => {
+    const last = balls[balls.length - 1] ?? null
+    if (!last) return null
+    const g = game(balls, last.game)
+    const cur = (last.innings === 2 ? g.second : g.first)!
+    return { last, ...g, cur }
+  }, [balls])
+}
+
+function Chip({ b }: { b: Ball }) {
+  const c = ballChip(b)
+  return (
+    <span className="chip" data-k={c.kind} title={`${b.label}: ${describe(b)}`}>
+      {c.text}
+    </span>
+  )
+}
+
+export function describe(b: Ball) {
+  const out = b.wicket ? `OUT, ${b.wicket.kind} (${b.wicket.playerOut.name})` : b.event ?? (b.extras ? `${b.extras.type} (${b.runs})` : b.runs ? `${b.runs} run${b.runs > 1 ? 's' : ''}` : 'no run')
+  return `${b.bowler.name} to ${b.batter.name}, ${out}`
+}
+
+// ------------------------------------------------------------------ scoreboard
+export function Scoreboard({ compact = false }: { compact?: boolean }) {
+  const { loading, loadError, retry, retryIn, teamName, otherTeam, match, status } = useLive()
+  const [fxOn, setFxOn] = useCelebrations()
+  const g = useCurrentGame()
+  const bg = <div className="bg" style={{ backgroundImage: 'url(/img/stadium.webp)' }} aria-hidden="true" />
+  if (loading)
+    return (
+      <section className="scoreboard" aria-busy="true" aria-label="Loading live scoreboard">
+        {bg}
+        <div className="sb-inner">
+          <div>
+            <div className="skeleton" style={{ height: 18, width: 180, opacity: 0.25 }} />
+            <div className="skeleton" style={{ height: 90, width: 'min(320px, 80%)', marginTop: 16, opacity: 0.25 }} />
+          </div>
+        </div>
+      </section>
+    )
+  if (loadError && !g)
+    return (
+      <section className="scoreboard">
+        {bg}
+        <StateView
+          kind="error"
+          title="Connecting to the match server"
+          action={
+            <button className="pill sm" onClick={retry}>
+              Retry now
+            </button>
+          }
+        >
+          {retryIn ? `The server didn't answer (${loadError}). Retrying automatically in ${retryIn}s.` : loadError}
+        </StateView>
+      </section>
+    )
+  if (!g)
+    return (
+      <section className="scoreboard">
+        {bg}
+        <StateView kind="empty" title="First ball coming up">
+          The match is about to start.
+        </StateView>
+      </section>
+    )
+  const { last, cur, first, target } = g
+  const bat = cur.bat.filter((p) => (p.id === last.batter.id || p.id === last.nonStriker.id) && !p.out)
+  const bowler = cur.bowl.find((p) => p.id === last.bowler.id)
+  const overBalls = cur.overs[cur.overs.length - 1]?.balls ?? []
+  const finished = last.marker === 'match_end'
+  const need = target != null && last.innings === 2 ? target - cur.runs : null
+  const left = 120 - cur.legal
+  const opp = otherTeam(cur.team)
+  return (
+    <section className="scoreboard" aria-label="Live scoreboard" style={{ ['--team' as string]: teamColor(cur.team) }}>
+      {bg}
+      <Celebration enabled={fxOn} />
+      <div className="sb-inner">
+        <div className="sb-top">
+          <div className="wrap-row">
+            <span className="glass-chip">
+              <StatusDot />
+            </span>
+            <span className="glass-chip">
+              Game {last.game} · Inns {last.innings}
+            </span>
+            {last.freeHit ? <span className="glass-chip gold">Free hit</span> : null}
+          </div>
+          <button className="glass-btn" role="switch" aria-checked={fxOn} onClick={() => setFxOn(!fxOn)} title="FOUR, SIX and WICKET celebrations inside the scoreboard">
+            <Icon name="spark" size={14} /> Effects {fxOn ? 'on' : 'off'}
+          </button>
+        </div>
+        <div style={{ display: 'grid', gap: 14, alignContent: 'start' }}>
+          <div className="teams-line">
+            <Crest team={cur.team} size={compact ? 34 : 44} />
+            <div style={{ minWidth: 0 }}>
+              <div className="tn">{teamName(cur.team)}</div>
+              <div className="vs">
+                batting v {teamName(opp)} {status !== 'live' ? '· feed paused' : ''}
+              </div>
+            </div>
+          </div>
+          <div className="score-big" key={cur.runs} aria-live="off">
+            <span>
+              {cur.runs}/{cur.wkts}
+            </span>
+            <small>{oversStr(cur.legal)} ov</small>
+          </div>
+          {need != null && !finished && target ? (
+            <div className="chase">
+              <div className="row between mono" style={{ fontSize: 11 }}>
+                <span>
+                  Need {Math.max(0, need)} off {left}
+                </span>
+                <span>Target {target}</span>
+              </div>
+              <div className="chase-bar" role="progressbar" aria-label="Chase progress" aria-valuemin={0} aria-valuemax={target} aria-valuenow={cur.runs}>
+                <i style={{ width: `${Math.min(100, (cur.runs / target) * 100)}%` }} />
+              </div>
+            </div>
+          ) : null}
+          <div className="kv">
+            <div>
+              <span>Run rate</span>
+              <b>{rate(cur.runs, cur.legal).toFixed(2)}</b>
+            </div>
+            {need != null && !finished ? (
+              <div>
+                <span>Req. rate</span>
+                <b>{left > 0 ? ((Math.max(0, need) * 6) / left).toFixed(2) : '—'}</b>
+              </div>
+            ) : (
+              <div>
+                <span>Projected</span>
+                <b>{cur.legal ? Math.round(cur.runs + rate(cur.runs, cur.legal) * (left / 6)) : '—'}</b>
+              </div>
+            )}
+            <div>
+              <span>Partnership</span>
+              <b>
+                {cur.partnership.runs}
+                <small style={{ fontSize: 12, opacity: 0.7 }}> ({cur.partnership.balls})</small>
+              </b>
+            </div>
+            {last.innings === 2 && first ? (
+              <div>
+                <span>{first.team} inns</span>
+                <b>
+                  {first.runs}/{first.wkts}
+                </b>
+              </div>
+            ) : (
+              <div>
+                <span>Boundaries</span>
+                <b>
+                  {cur.mix.fours}×4 {cur.mix.sixes}×6
+                </b>
+              </div>
+            )}
+          </div>
+          {finished ? (
+            <div className="glass-chip gold" style={{ whiteSpace: 'normal', lineHeight: 1.4 }}>
+              Result: {last.result ?? match?.result ?? 'Match complete'} · next game starts in moments
+            </div>
+          ) : null}
+        </div>
+        {compact ? null : (
+          <div className="crease">
+            {bat.map((p) => (
+              <div className="crease-row" key={p.id}>
+                <span className="name">
+                  {p.name}
+                  {p.id === last.batter.id ? ' *' : ''}
+                </span>
+                <span className="fig">
+                  {p.runs} <small style={{ opacity: 0.65 }}>({p.balls})</small>
+                </span>
+              </div>
+            ))}
+            {bowler ? (
+              <div className="crease-row">
+                <span className="name">
+                  <span className="mono" style={{ opacity: 0.65 }}>
+                    Bowling{' '}
+                  </span>
+                  {bowler.name}
+                </span>
+                <span className="fig">
+                  {bowler.wkts}-{bowler.runs} <small style={{ opacity: 0.65 }}>({oversStr(bowler.legal)})</small>
+                </span>
+              </div>
+            ) : null}
+            <span className="mono" style={{ opacity: 0.7, marginTop: 4 }}>
+              This over · {last.over + 1}
+            </span>
+            <div className="chips" aria-label={`This over: ${overBalls.map((b) => ballChip(b).text).join(' ')}`}>
+              {overBalls.map((b) => (
+                <Chip key={b.seq} b={b} />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+// ------------------------------------------------------------------ commentary
+export function Commentary({ limit = 36 }: { limit?: number }) {
+  const { balls, loading } = useLive()
+  const items = balls.slice(-limit).reverse()
+  if (loading) return <div className="skeleton" style={{ height: 300 }} />
+  if (!items.length) return <StateView kind="empty" title="No deliveries yet" />
+  return (
+    <ol className="feed" aria-label="Ball-by-ball commentary, newest first">
+      {items.map((b) => (
+        <FeedRow key={b.seq} b={b} />
+      ))}
+    </ol>
+  )
+}
+
+function FeedRow({ b }: { b: Ball }) {
+  const c = b.commentary
+  const endOver = b.marker === 'over_end' || b.marker === 'innings_end' || b.marker === 'match_end'
+  return (
+    <>
+      {endOver ? (
+        <li className="over-break mono">
+          {b.marker === 'over_end' ? `End of over ${b.over + 1}` : b.marker === 'innings_end' ? 'Innings complete' : `Match complete${b.result ? ` · ${b.result}` : ''}`} · {b.battingTeam} {b.score.runs}/
+          {b.score.wickets}
+        </li>
+      ) : null}
+      <li>
+        <span className="over tabular">{b.label}</span>
+        <Chip b={b} />
+        <div>
+          <p>{c?.text ?? describe(b)}</p>
+          <div className="meta mono">
+            <span>
+              {b.bowler.name.split(' ').pop()} → {b.batter.name.split(' ').pop()}
+            </span>
+            {c ? (
+              <span className={`badge${c.source === 'ai' ? ' ai' : ''}`} title={c.source === 'ai' ? 'Written by AI from this ball’s data' : 'Deterministic template (AI unavailable)'}>
+                {c.source === 'ai' ? 'AI' : 'Template'}
+              </span>
+            ) : (
+              <span className="badge" title="Plain description generated from the ball data">
+                Data
+              </span>
+            )}
+          </div>
+        </div>
+      </li>
+    </>
+  )
+}
+
+// ------------------------------------------------------------------ charts
+type Tip = { x: number; y: number; text: string } | null
+
+export function WormChart({ inns }: { inns: (Innings | null)[] }) {
+  const [tip, setTip] = useState<Tip>(null)
+  const W = 640
+  const H = 260
+  const P = { l: 36, r: 12, t: 12, b: 26 }
+  const series = inns.filter(Boolean) as Innings[]
+  const maxR = Math.max(60, ...series.map((i) => i.runs)) * 1.08
+  const x = (o: number) => P.l + (o / 20) * (W - P.l - P.r)
+  const y = (r: number) => H - P.b - (r / maxR) * (H - P.t - P.b)
+  const pts = (i: Innings) => {
+    let c = 0
+    const out: [number, number, number][] = [[0, 0, 0]]
+    for (const o of i.overs) {
+      c += o.runs
+      out.push([o.over + 1, c, o.wkts])
+    }
+    return out
+  }
+  if (!series.length) return <StateView kind="empty" title="No overs yet" />
+  return (
+    <div style={{ position: 'relative' }}>
+      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Worm chart: ${series.map((i) => `${i.team} ${i.runs} for ${i.wkts} in ${oversStr(i.legal)} overs`).join('; ')}`}>
+        {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+          <g key={f}>
+            <line className="grid" x1={P.l} x2={W - P.r} y1={y(maxR * f)} y2={y(maxR * f)} />
+            <text x={P.l - 6} y={y(maxR * f) + 3} textAnchor="end">
+              {Math.round(maxR * f)}
+            </text>
+          </g>
+        ))}
+        {[0, 5, 10, 15, 20].map((o) => (
+          <text key={o} x={x(o)} y={H - 8} textAnchor="middle">
+            {o}
+          </text>
+        ))}
+        {series.map((i) => {
+          const p = pts(i)
+          return (
+            <g key={i.no}>
+              <polyline fill="none" stroke={teamColor(i.team)} strokeWidth="3" strokeLinejoin="round" points={p.map(([o, r]) => `${x(o)},${y(r)}`).join(' ')} />
+              {p.map(([o, r, w]) =>
+                w ? (
+                  <circle key={o} cx={x(o)} cy={y(r)} r={3 + w} fill="var(--panel)" stroke={teamColor(i.team)} strokeWidth="2" />
+                ) : null,
+              )}
+              {p.slice(1).map(([o, r, w]) => (
+                <rect
+                  key={`h${o}`}
+                  x={x(o) - 8}
+                  y={P.t}
+                  width={16}
+                  height={H - P.t - P.b}
+                  fill="transparent"
+                  onPointerEnter={() => setTip({ x: (x(o) / W) * 100, y: (y(r) / H) * 100, text: `${i.team} · over ${o}: ${r} runs${w ? `, ${w} wkt` : ''}` })}
+                  onPointerLeave={() => setTip(null)}
+                />
+              ))}
+            </g>
+          )
+        })}
+      </svg>
+      {tip ? (
+        <div className="tip" style={{ left: `${tip.x}%`, top: `${tip.y}%` }}>
+          {tip.text}
+        </div>
+      ) : null}
+      <div className="legend mono muted" style={{ marginTop: 8 }}>
+        {series.map((i) => (
+          <span key={i.no}>
+            <i style={{ background: teamColor(i.team) }} />
+            {i.team} · {i.runs}/{i.wkts}
+          </span>
+        ))}
+        <span>○ wickets</span>
+      </div>
+    </div>
+  )
+}
+
+export function Manhattan({ inn, color }: { inn: Innings; color: string }) {
+  const [tip, setTip] = useState<Tip>(null)
+  const W = 640
+  const H = 220
+  const P = { l: 30, r: 8, t: 14, b: 24 }
+  const max = Math.max(12, ...inn.overs.map((o) => o.runs)) * 1.1
+  const bw = (W - P.l - P.r) / 20
+  const y = (r: number) => H - P.b - (r / max) * (H - P.t - P.b)
+  const show = (o: Innings['overs'][number]) => {
+    const cx = P.l + o.over * bw + bw / 2
+    setTip({ x: (cx / W) * 100, y: (y(o.runs) / H) * 100, text: `Over ${o.over + 1} · ${o.bowler} · ${o.runs} runs${o.wkts ? ` · ${o.wkts} wkt` : ''}` })
+  }
+  return (
+    <div style={{ position: 'relative' }}>
+      <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="group" aria-label={`Runs per over, ${inn.team} innings`}>
+        {[0, 0.5, 1].map((f) => (
+          <g key={f}>
+            <line className="grid" x1={P.l} x2={W - P.r} y1={y(max * f)} y2={y(max * f)} />
+            <text x={P.l - 6} y={y(max * f) + 3} textAnchor="end">
+              {Math.round(max * f)}
+            </text>
+          </g>
+        ))}
+        {inn.overs.map((o) => (
+          <g key={o.over}>
+            <rect
+              className="bar"
+              tabIndex={0}
+              role="img"
+              aria-label={`Over ${o.over + 1}: ${o.runs} runs${o.wkts ? `, ${o.wkts} wicket` : ''}, bowled by ${o.bowler}`}
+              x={P.l + o.over * bw + 3}
+              y={y(o.runs)}
+              width={bw - 6}
+              height={Math.max(1, H - P.b - y(o.runs))}
+              rx="3"
+              fill={color}
+              opacity={tip && !tip.text.startsWith(`Over ${o.over + 1} `) ? 0.45 : 1}
+              onPointerEnter={() => show(o)}
+              onPointerLeave={() => setTip(null)}
+              onFocus={() => show(o)}
+              onBlur={() => setTip(null)}
+            />
+            {Array.from({ length: o.wkts }, (_, i) => (
+              <circle key={i} cx={P.l + o.over * bw + bw / 2} cy={y(o.runs) - 7 - i * 9} r="3.5" fill="var(--red-2)" />
+            ))}
+            {(o.over + 1) % 5 === 0 || o.over === 0 ? (
+              <text x={P.l + o.over * bw + bw / 2} y={H - 8} textAnchor="middle">
+                {o.over + 1}
+              </text>
+            ) : null}
+          </g>
+        ))}
+      </svg>
+      {tip ? (
+        <div className="tip" style={{ left: `${tip.x}%`, top: `${tip.y}%` }}>
+          {tip.text}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function ScoringMix({ inn }: { inn: Innings }) {
+  const m = inn.mix
+  const parts = [
+    { k: 'Dots', v: m.dots, c: 'var(--fg-3)' },
+    { k: '1s', v: m.ones, c: 'color-mix(in srgb, var(--mon) 45%, var(--panel))' },
+    { k: '2s', v: m.twos, c: 'color-mix(in srgb, var(--mon) 75%, var(--panel))' },
+    { k: '3s', v: m.threes, c: 'var(--mon)' },
+    { k: '4s', v: m.fours, c: 'var(--blue)' },
+    { k: '6s', v: m.sixes, c: 'var(--gold)' },
+    { k: 'Extras', v: m.extras, c: 'var(--red-2)' },
+  ]
+  const total = parts.reduce((a, p) => a + p.v, 0) || 1
+  return (
+    <div>
+      <div style={{ display: 'flex', height: 14, borderRadius: 99, overflow: 'hidden', gap: 2 }} role="img" aria-label={parts.map((p) => `${p.k} ${p.v}`).join(', ')}>
+        {parts.map((p) => (p.v ? <span key={p.k} style={{ flex: p.v, background: p.c }} title={`${p.k}: ${p.v}`} /> : null))}
+      </div>
+      <div className="legend mono muted" style={{ marginTop: 10 }}>
+        {parts.map((p) => (
+          <span key={p.k}>
+            <i style={{ background: p.c, height: 10, width: 10, borderRadius: 3 }} />
+            {p.k} {p.v} ({Math.round((p.v / total) * 100)}%)
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ scorecard
+export function Scorecard({ inn, bowlingTeam }: { inn: Innings; bowlingTeam: string }) {
+  return (
+    <div className="stack">
+      <div className="table-wrap">
+        <table className="card-table">
+          <caption className="sr-only">{inn.team} batting</caption>
+          <thead>
+            <tr>
+              <th scope="col">Batter</th>
+              <th scope="col">R</th>
+              <th scope="col">B</th>
+              <th scope="col">4s</th>
+              <th scope="col">6s</th>
+              <th scope="col">SR</th>
+            </tr>
+          </thead>
+          <tbody>
+            {inn.bat.map((p) => (
+              <tr key={p.id}>
+                <td>
+                  <b>{p.name}</b>
+                  <div className="how" style={{ color: 'var(--fg-2)', fontSize: 12 }}>
+                    {p.out ?? 'not out'}
+                  </div>
+                </td>
+                <td>
+                  <b>{p.runs}</b>
+                </td>
+                <td>{p.balls}</td>
+                <td>{p.fours}</td>
+                <td>{p.sixes}</td>
+                <td>{p.balls ? ((p.runs * 100) / p.balls).toFixed(1) : '—'}</td>
+              </tr>
+            ))}
+            <tr>
+              <td className="how">
+                Extras (wd {inn.extras.wide}, nb {inn.extras.noball}, b {inn.extras.bye}, lb {inn.extras.legbye})
+              </td>
+              <td>{inn.extras.total}</td>
+              <td colSpan={4} />
+            </tr>
+            <tr>
+              <td>
+                <b>Total</b>
+              </td>
+              <td>
+                <b>
+                  {inn.runs}/{inn.wkts}
+                </b>
+              </td>
+              <td colSpan={4} className="how">
+                {oversStr(inn.legal)} overs · RR {rate(inn.runs, inn.legal).toFixed(2)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      {inn.fow.length ? (
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          <span className="mono">Fall of wickets · </span>
+          {inn.fow.map((f) => `${f.wkts}-${f.runs} (${f.name}, ${f.overs})`).join(' · ')}
+        </p>
+      ) : null}
+      <div className="table-wrap">
+        <table className="card-table">
+          <caption className="sr-only">{bowlingTeam} bowling</caption>
+          <thead>
+            <tr>
+              <th scope="col">Bowler</th>
+              <th scope="col">O</th>
+              <th scope="col">R</th>
+              <th scope="col">W</th>
+              <th scope="col">Econ</th>
+              <th scope="col">Dots</th>
+              <th scope="col">Wd/Nb</th>
+            </tr>
+          </thead>
+          <tbody>
+            {inn.bowl.map((p) => (
+              <tr key={p.id}>
+                <td>
+                  <b>{p.name}</b>
+                </td>
+                <td>{oversStr(p.legal)}</td>
+                <td>{p.runs}</td>
+                <td>
+                  <b>{p.wkts}</b>
+                </td>
+                <td>{rate(p.runs, p.legal).toFixed(2)}</td>
+                <td>{p.dots}</td>
+                <td>
+                  {p.wides}/{p.noballs}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ summaries (G2)
+type Summary = { type: 'summary'; game: number; innings: number; headline: string; highlights: string[]; source: 'ai' | 'template'; createdAt: string }
+
+export function Summaries() {
+  const [items, setItems] = useState<Summary[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    api<{ summaries: Summary[] }>(`/api/matches/${MATCH_ID}/summaries`)
+      .then((r) => setItems(r.summaries))
+      .catch((e: Error) => setError(e.message))
+  }, [])
+  useLiveEvent('summary', (e) => setItems((s) => [e as unknown as Summary, ...(s ?? [])].slice(0, 10)))
+  if (error) return <StateView kind="error" title="Summaries unavailable">{error}</StateView>
+  if (!items) return <div className="skeleton" style={{ height: 120 }} />
+  if (!items.length) return <StateView kind="empty" title="No innings completed yet">A summary with three highlights appears the moment an innings ends.</StateView>
+  return (
+    <div className="stack">
+      {items.slice(0, 4).map((s) => (
+        <article key={`${s.game}-${s.innings}`} className="pad" style={{ borderRadius: 16, background: 'var(--panel-2)', border: '1px solid var(--line)' }}>
+          <div className="mono muted" style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <span>
+              Game {s.game} · Innings {s.innings}
+            </span>
+            <span className={`badge${s.source === 'ai' ? ' ai' : ''}`}>{s.source === 'ai' ? 'AI · verified' : 'Template'}</span>
+          </div>
+          <h4 style={{ margin: '8px 0 10px', font: '800 18px/1.15 var(--display)', fontStretch: '112%' }}>{s.headline}</h4>
+          <ol style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6 }}>
+            {s.highlights.map((h, i) => (
+              <li key={i}>{h}</li>
+            ))}
+          </ol>
+        </article>
+      ))}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ celebrations (inside the scoreboard)
+const FX = {
+  SIX: { bg: 'linear-gradient(100deg,#b9781c,#e9b54c 60%,#f6d58a)', word: 'SIX', particles: ['#f3d27a', '#ffffff', '#e9b54c', '#f28c1b', '#2dd4bf'] },
+  FOUR: { bg: 'linear-gradient(100deg,#1a33c9,#3d5cff 60%,#7d93ff)', word: 'FOUR', particles: ['#ffffff', '#9fb2ff', '#3d5cff'] },
+  WICKET: { bg: 'linear-gradient(100deg,#7d0c16,#c41c33 60%,#ef4b62)', word: 'WICKET', particles: ['#ffffff', '#ff8a8a', '#e0334f', '#f1e4d2'] },
+} as const
+
+function Celebration({ enabled }: { enabled: boolean }) {
+  const { fx } = useLive()
+  const reduced = useReducedMotion()
+  const [show, setShow] = useState<Ball | null>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
+
+  useEffect(() => {
+    if (!fx || !enabled) return
+    setShow(fx)
+    const t = window.setTimeout(() => setShow(null), 1900)
+    return () => window.clearTimeout(t)
+  }, [fx, enabled])
+
+  useEffect(() => {
+    const c = canvas.current
+    if (!show?.event || reduced || !c) return
+    const ctx = c.getContext('2d')
+    if (!ctx) return
+    const { width: w, height: h } = c.getBoundingClientRect()
+    const dpr = Math.min(devicePixelRatio, 2)
+    c.width = w * dpr
+    c.height = h * dpr
+    ctx.scale(dpr, dpr)
+    const ev = show.event
+    const cols = FX[ev].particles
+    const ps = Array.from({ length: ev === 'SIX' ? 90 : 60 }, () => {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.4
+      const v = 3 + Math.random() * (ev === 'SIX' ? 9 : 6)
+      return { x: w * 0.72, y: h * 0.55, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: 2 + Math.random() * 5, r: Math.random() * 6, c: cols[Math.floor(Math.random() * cols.length)] }
+    })
+    let raf = 0
+    const t0 = performance.now()
+    const tick = (now: number) => {
+      const t = (now - t0) / 1500
+      ctx.clearRect(0, 0, w, h)
+      ctx.globalAlpha = Math.max(0, 1 - t)
+      for (const p of ps) {
+        p.x += p.vx
+        p.y += p.vy
+        p.vy += 0.16
+        p.r += 0.12
+        ctx.fillStyle = p.c
+        ctx.save()
+        ctx.translate(p.x, p.y)
+        ctx.rotate(p.r)
+        if (ev === 'WICKET') ctx.fillRect(-p.s, -1, p.s * 2, 2.5)
+        else ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2)
+        ctx.restore()
+      }
+      if (t < 1) raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [show, reduced])
+
+  if (!show?.event) return null
+  const f = FX[show.event]
+  const sub = show.wicket ? `${show.wicket.playerOut.name} · ${show.wicket.kind}` : `${show.batter.name} · off ${show.bowler.name}`
+  return (
+    <div className={`celebrate${reduced ? ' reduced' : ''}`} role="status" aria-live="polite">
+      <canvas ref={canvas} aria-hidden="true" />
+      <div className="cel-band" style={{ ['--cel' as string]: f.bg }} key={show.seq}>
+        <b>{f.word}</b>
+        <span>{sub}</span>
+      </div>
+    </div>
+  )
+}

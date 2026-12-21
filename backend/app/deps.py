@@ -47,8 +47,8 @@ async def get_current_user(
     # The role is always read from the database, never trusted from the token,
     # so a demoted or deleted account loses access immediately.
     user = await db.get(User, user_id)
-    if user is None:
-        raise _UNAUTHORISED
+    if user is None or claims.get("ver", 0) != user.token_version:
+        raise _UNAUTHORISED  # deleted account, or a session revoked by a password change
     return user
 
 

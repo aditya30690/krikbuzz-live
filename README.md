@@ -37,7 +37,7 @@ Tests: `cd backend && pytest -q` (DB tests use a throwaway schema; skipped if no
 All configuration is via environment variables; see [.env.example](.env.example). No secrets are committed. In production the API refuses to start without a strong `JWT_SECRET`.
 
 ## API conventions
-- `POST /api/auth/signup` → **201**, `POST /api/auth/login` → **200**; both `{"token","user":{id,email,name,role,createdAt}}`. `name` is optional (defaults to the email prefix); passwords 8–128 chars. `GET /api/auth/me` → `{"user":{...}}`.
+- `POST /api/auth/signup` → **201**, `POST /api/auth/login` → **200**; both `{"token","user":{id,email,name,role,createdAt,favoriteTeam,avatar,prefs}}`. `name` is optional (defaults to the email prefix); passwords 8–128 chars. `GET /api/auth/me` → `{"user":{...}}`.
 - Auth errors: 401 (missing/invalid/expired token, wrong credentials), 403 (not admin), 409 (email taken), 422 (validation; FastAPI's list-form `detail`).
 - JSON keys are camelCase.
 - `GET /api/matches` → `{"matches":[{id,title,lastSeq,game,innings,status,score,target,requiredRate,striker,nonStriker,bowler,...}]}`; `GET /api/matches/:id` → `{"match":{...}}`.
@@ -48,6 +48,9 @@ All configuration is via environment variables; see [.env.example](.env.example)
 - `GET /api/matches/:id/leaderboard` → `{"leaderboard":[{rank,userId,name,points,settled,exact}],"players":N}` (ties share a rank). Also pushed live over WebSocket as `{"type":"leaderboard",...}` after every over.
 - `POST /api/matches/:id/chat` `{text}` (auth) → **201** `{"message":{type:"chat",id,matchId,user:{id,name},text,createdAt}}`; 429 with `Retry-After` past 5 messages/10 s (blocked attempts count); **422** if moderation blocks it. `GET .../chat?before=&limit=` → `{"messages":[...]}` oldest first. New messages are pushed over WebSocket.
 - Login is throttled to 10 attempts per account per 5 minutes (429).
+- Accounts: `PATCH /api/auth/me` `{name?,favoriteTeam?:"MON"|"THR"|"",avatar?:dataURL|"",prefs?}`; `POST /api/auth/password` `{currentPassword,newPassword}` → new `{token,user}`, other sessions revoked; `GET /api/auth/me/stats` (accuracy, points, rank, history, achievements).
+- Password reset: `POST /api/auth/forgot` `{email}` → 202 with the same message whether or not the account exists (rate-limited; **503 if email is not configured**); `POST /api/auth/reset` `{token,password}` → `{token,user}`. Links are single-use, expire in 30 min, stored only as SHA-256 hashes.
+- Passkeys (WebAuthn, verified server-side): `POST /api/auth/passkeys/register/options|verify` (auth), `GET /api/auth/passkeys`, `DELETE /api/auth/passkeys/:id`, `POST /api/auth/passkeys/login/options|verify` → `{token,user}`.
 - Every ball carries `"commentary":{"text","source":"ai"|"template"}` (REST, replay and live). `source:"template"` marks the deterministic fallback line, so AI and non-AI text are always distinguishable.
 - `POST /api/matches/:id/ask` `{question}` (1–300 chars, no auth) → **200** `{"answer":"..."}`; 429 past 10 questions/minute per client. Answers come only from this match's stored balls; unsupported questions get an explicit refusal.
 - `GET /api/matches/:id/summaries` → `{"summaries":[{type:"summary",game,innings,headline,highlights:[3 strings],source,createdAt}]}`, newest first; also pushed over WebSocket as `{"type":"summary",...}` when an innings ends.
@@ -69,10 +72,16 @@ Full contract and formats: [ARCHITECTURE.md](ARCHITECTURE.md).
 | M4 | Predictions (locked before the over starts, one per fan per over, 10/3/0) and live leaderboard | Done: 30 tests incl. concurrent duplicates and predictions racing the first ball |
 | M5 | Persistent live chat, 5 msgs/10 s (Redis, cross-instance), moderation 422 | Done: deterministic filter + AI layer (Groq safeguard model, Gemini fallback; fails open to layer 1 if AI is down) |
 | M6 | AI commentary, Ask the Match | Done: a line for every ball stored in the ball's own transaction (look-ahead batches, zero feed delay, labelled template fallback); Ask answers from verified facts with citation checks, else refuses |
-| M7 | Responsive, accessible UI | Planned (Phase 7) |
+| M7 | Responsive, accessible UI | Done: mobile-first (checked 320–1920 px and landscape), loading/empty/error states, keyboard focus, reduced motion, light/dark/system themes; cinematic 3D landing with a static fallback |
 | G1 | Redis scaling across 2 instances | Done: 64 clients split over 2 instances via Redis Cloud, 1,515 live deliveries, max 68 ms, 0 gaps/dups across 12 reconnects; leader crash failover measured 6.6 s |
 | G2 | AI innings summary | Done: 3 highlights chosen from the scorecard, AI-phrased, each rewrite checked to keep exactly its numbers and players |
 | B | Push notifications, PWA, voice Ask | Planned (Phase 8) |
+
+## Password-reset email (optional)
+Without SMTP settings the reset form says email is not configured (no fake success). To enable it, set in `.env`:
+- Gmail: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=<your Gmail>`, `SMTP_PASSWORD=<16-character App Password>` (Google Account → Security → 2-Step Verification → App passwords), `MAIL_FROM=<your Gmail>`.
+- or Brevo (free): `SMTP_HOST=smtp-relay.brevo.com`, `SMTP_PORT=587`, SMTP login/key from Brevo.
+- `PUBLIC_URL` = the site's address (used in the link). For passkeys in production also set `WEBAUTHN_RP_ID` (bare domain) and `WEBAUTHN_ORIGINS`.
 
 ## Test logins
 Published with the live site (Phase 10). Admins come only from server config (`ADMIN_EMAIL`/`ADMIN_PASSWORD`); signup always creates fans.
