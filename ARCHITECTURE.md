@@ -6,7 +6,7 @@ Browser ──HTTPS / WSS──► Caddy (TLS, static UI, load balancer)
                            ├─► api-1 (FastAPI) ─┐
                            └─► api-2 (FastAPI) ─┼─► PostgreSQL  (source of truth)
                                                 └─► Redis       (pub/sub fan-out, rate limits)
-Exactly one instance (the holder of a Postgres advisory lock) runs the simulator and AI workers.
+Exactly one instance (the holder of a lease in `match_state`) runs the simulator and AI workers.
 ```
 
 ## Key design decisions
@@ -15,18 +15,19 @@ Exactly one instance (the holder of a Postgres advisory lock) runs the simulator
 | UI, `/api` and `/ws` on one origin | No CORS or cross-site cookie issues; graders test one URL |
 | Postgres is the source of truth; Redis only carries notifications | A lost Redis message never loses data: clients refill gaps from Postgres by `seq` |
 | `seq` allocated under a row lock on `match_state`, plus `UNIQUE(match_id, seq)` | Strictly increasing, no duplicates even if two simulators ever ran |
-| Simulator leader via `pg_try_advisory_lock` | Automatic failover: the lock is released if the leader's connection dies |
+| Simulator leader via a lease (`leader`, `lease_until`) in the locked `match_state` row, using the DB clock | Bounded failover (<= 8 s + 2 s poll) even if a leader dies without closing its connection; every tick re-checks the lease under the row lock (fencing), so a stalled old leader cannot bowl; clean shutdown hands over at once |
 | WebSocket: subscribe to live first, then replay from DB, then drain buffer skipping `seq <= last sent` | Race-free replay-to-live handoff with no gaps or duplicates |
 | AI work is asynchronous and never blocks the ball feed | Balls go out immediately; commentary follows as a separate message |
 | AI answers built only from a structured facts object computed by SQL | Grounding; deterministic fallbacks are labelled as such |
 
-## Data model (`users` implemented in migration 0001; other tables arrive with their phases)
+## Data model (migrations 0001 users, 0002 matches/match_state/games/balls)
 | Table | Purpose / key constraints |
 |---|---|
 | `users` | email unique, argon2id hash, `role` CHECK in (`fan`,`admin`) |
-| `matches` | `id` text PK (`demo`) |
-| `match_state` | one row per match: `game_no`, `last_seq`, engine state; the lock point for balls and predictions |
-| `balls` | PK `(match_id, seq)`; game_no, innings, over (0-based), ball, legal flag, runs, extras, wicket, score after |
+| `matches` | `id` slug PK (`demo`, seeded by migration) |
+| `match_state` | one row per match: `last_seq`, `game_no`, engine state (JSONB), `leader`/`lease_until`; the lock point for balls and (Phase 5) predictions |
+| `games` | PK `(match_id, game_no)`; batting_first, started/ended, result. Each loop of `demo` is a new game |
+| `balls` | PK `(match_id, seq)`, FK to games; innings, over (0-based, 0-19), ball (1-6), legal, batter/non-striker/bowler (roster indexes), runs_bat, extra_type/runs, boundary, wicket, free_hit, score after, marker. 11 CHECK constraints encode cricket rules (e.g. a wide is never legal, only run-outs on free hits) |
 | `commentary` | PK `(match_id, seq)`; text, source (`llm` / `template`) |
 | `predictions` | UNIQUE `(user_id, match_id, game_no, innings, over)`; bucket CHECK in (`0-5`,`6-10`,`11+`); points |
 | `chat_messages` | match_id, user_id, text, created_at |
@@ -61,3 +62,7 @@ Authenticated routes use `Authorization: Bearer <token>`. Errors are `{"detail":
 | Role read from DB on every request (not trusted from JWT) | One indexed lookup per request; demotions apply instantly |
 | Argon2id 19 MiB / t=2 / p=1, hashed in a thread pool | OWASP baseline; low memory for small containers; never blocks the event loop |
 | Signup returns 201 | HTTP-correct for resource creation; login returns 200 |
+| Ball interval 2.5 s on a fixed-rate schedule (config rejects > 3 s) | Margin under the 3 s rule; DB latency does not accumulate. ~35k rows/day, so rows are kept compact (smallints, roster indexes instead of names) |
+| RNG seeded by `match:seq` | Deterministic, reproducible deliveries regardless of which instance bowls |
+| Engine state stored as JSONB in `match_state` | Restart resumes instantly without replaying history; balls remain the source of record |
+| No innings/match breaks | Keeps "a delivery at least every 3 s" true at all times; the next game starts on the next tick |

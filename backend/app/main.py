@@ -9,8 +9,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError, InterfaceError
 
 from app.config import get_settings
+from app.cricket.simulator import Simulator
 from app.db import make_engine, make_sessionmaker
-from app.routes import auth
+from app.routes import auth, matches
 from app.seed import ensure_admin
 
 log = logging.getLogger("krikbuzz")
@@ -20,15 +21,28 @@ log = logging.getLogger("krikbuzz")
 async def lifespan(app: FastAPI):
     settings = get_settings()
     app.state.sessionmaker = None
+    app.state.simulators = {}
     engine = None
     if settings.database_url:
         engine = make_engine(settings)
         app.state.sessionmaker = make_sessionmaker(engine)
         await ensure_admin(app.state.sessionmaker, settings)
+        sim = Simulator(
+            app.state.sessionmaker,
+            "demo",
+            interval=settings.ball_interval_seconds,
+            instance_id=settings.instance_id,
+        )
+        await sim.ensure_match()
+        app.state.simulators["demo"] = sim
+        if settings.simulator_enabled:
+            sim.start()
     else:
         # Health stays up so the deployment is observable; DB routes answer 503.
         log.warning("DATABASE_URL not set: database-backed routes will return 503")
     yield
+    for sim in app.state.simulators.values():
+        await sim.stop()
     if engine is not None:
         await engine.dispose()
 
@@ -66,6 +80,7 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(auth.router)
+    app.include_router(matches.router)
     return app
 
 

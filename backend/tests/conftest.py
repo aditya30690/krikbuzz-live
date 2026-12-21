@@ -18,6 +18,7 @@ os.environ["DATABASE_SCHEMA"] = TEST_SCHEMA
 os.environ["ADMIN_EMAIL"] = "admin@krikbuzz.test"
 os.environ["ADMIN_PASSWORD"] = "admin-test-password-123"
 os.environ["APP_ENV"] = "test"
+os.environ["SIMULATOR_ENABLED"] = "false"  # tests drive the simulator explicitly
 
 from app.config import get_settings  # noqa: E402
 

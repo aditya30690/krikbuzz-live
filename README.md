@@ -2,7 +2,7 @@
 
 AI-powered real-time cricket match centre: an always-live simulated match, ball-by-ball WebSocket feed with gap-free replay, over predictions with a live leaderboard, moderated fan chat, grounded AI commentary and Q&A, all wrapped in a cinematic scroll-driven 3D landing.
 
-> Status: **Phase 2 (database + auth)** complete. See the feature table below; nothing is marked done until it is tested.
+> Status: **Phase 3 (scoring engine + always-live simulator)** complete. See the feature table below; nothing is marked done until it is tested.
 
 ## Stack
 | Layer | Tech |
@@ -38,6 +38,10 @@ All configuration is via environment variables; see [.env.example](.env.example)
 - `POST /api/auth/signup` → **201**, `POST /api/auth/login` → **200**; both `{"token","user":{id,email,name,role,createdAt}}`. `name` is optional (defaults to the email prefix); passwords 8–128 chars. `GET /api/auth/me` → `{"user":{...}}`.
 - Auth errors: 401 (missing/invalid/expired token, wrong credentials), 403 (not admin), 409 (email taken), 422 (validation; FastAPI's list-form `detail`).
 - JSON keys are camelCase.
+- `GET /api/matches` → `{"matches":[{id,title,lastSeq,game,innings,status,score,target,requiredRate,striker,nonStriker,bowler,...}]}`; `GET /api/matches/:id` → `{"match":{...}}`.
+- `GET /api/matches/:id/balls?since=N&limit=L` → `{"balls":[...],"lastSeq":N,"hasMore":bool}`: balls with `seq > since`, ascending, at most 1000 per page (`hasMore` → ask again from the last seq). Without `since`: the most recent `limit` balls.
+- Ball object (REST and WebSocket): `{"type":"ball","seq","matchId","game","innings","over","ball","label":"12.3","legal","battingTeam","batter","nonStriker","bowler","runs","runsBat","extras":{type,runs}|null,"boundary","wicket":{kind,playerOut}|null,"freeHit","event":"FOUR"|"SIX"|"WICKET"|null,"marker":"over_end"|"innings_end"|"match_end"|null,"score":{runs,wickets,overs,legalBalls,runRate},"ts"}`.
+- `POST /api/matches/:id/simulate` (admin): optional body `{"event":"dot|single|two|three|four|six|wicket|wide|noball|bye|legbye","count":1-30}` bowls deliveries immediately → `{"balls":[...]}`.
 - JSON everywhere. Errors: `{"detail": "<message>"}` with the proper HTTP status (401, 403, 404, 409, 422, 429).
 - Collections are wrapped in an object named after the resource: `{"matches":[...]}`, `{"balls":[...]}`, `{"leaderboard":[...]}`.
 - **`over` is zero-based**, matching cricket notation: ball `12.3` is `over: 12`, `ball: 3`. The first over of an innings is `over: 0`. Predictions use the same index.
@@ -50,7 +54,7 @@ Full contract and formats: [ARCHITECTURE.md](ARCHITECTURE.md).
 |---|---|---|
 | — | `GET /api/health` → `{"status":"ok"}` | Done, contract-tested |
 | M1 | Signup/login, Argon2id, JWT, fan/admin roles | Done, 38 tests (contract, security, concurrency, constraints) |
-| M2 | Always-live `demo` match simulator | Planned (Phase 3) |
+| M2 | Always-live `demo` match, a ball every 2.5 s, looping forever | Done: 315 engine tests + 23 simulator/API tests |
 | M3 | WebSocket fan-out, replay on reconnect | Planned (Phase 4) |
 | M4 | Predictions and leaderboard | Planned (Phase 5) |
 | M5 | Fan chat, rate limit, moderation | Planned (Phase 5/6) |

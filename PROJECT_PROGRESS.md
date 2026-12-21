@@ -8,8 +8,8 @@
 | 0 Planning | Approved with corrections | 12-21 |
 | 1 Foundation | Done | 12-21 |
 | 2 DB/Auth/Security | Done | 12-21 |
-| 3 Simulator/Scoring | Next | |
-| 4 WS/Replay/Redis | — | |
+| 3 Simulator/Scoring | Done | 12-21 |
+| 4 WS/Replay/Redis | Next | |
 | 5 Predictions/Leaderboard/Chat | — | |
 | 6 AI | — | |
 | 7 Cinematic frontend | — | |
@@ -48,13 +48,21 @@
 - Tests: real Postgres in throwaway schema `test_<hex>` (dropped after); CI uses a postgres:16 service. Use `PYTHONUTF8=1` for Python scripts editing docs (Windows cp1252).
 - Dev server: `backend/.venv/Scripts/python -m uvicorn app.main:app --port 8000 --reload --reload-dir app`. Restart after editing `.env`. On Windows, kill orphaned `spawn_main` workers if a stale config is served.
 
+## Phase 3 facts
+- Engine `app/cricket/engine.py` (pure), rosters `teams.py` (fictional), JSON views `views.py` (ball message shared by REST and WS), `simulator.py` (lease leader, fixed-rate 2.5 s, RNG seeded `demo:seq`).
+- Alembic head `0002`. Tables: matches (demo seeded), match_state (lock point + lease), games, balls.
+- Simulator listeners (`sim.listeners`) are the hook for the Phase 4 Redis/WS fan-out. `/simulate` bowls from any instance via the same locked transaction.
+- Dev server runs WITHOUT --reload (Windows orphan workers); restart after code/.env changes by stopping the uvicorn process tree. While it runs, it is the simulator leader writing to Neon every 2.5 s.
+
 ## Verified
 - Phase 1: health contract, builds, lint.
+- Phase 3: 375 passed (engine rules + 300-game invariants, seq persistence across restart and loops, concurrent bowlers, lease fencing/failover, cadence <= 3 s measured, REST contract, admin simulate, DB constraints). Live: ~2.5 s gaps, max 2.8 s from the laptop (Neon latency jitter; production runs next to the DB).
 - Phase 2: `pytest` 38 passed (twice) against Neon: signup/login contract shapes, validation 422, case-insensitive email, 409 duplicate, 5 concurrent signups → exactly one 201, role injection ignored, bad/expired/forged/alg-none tokens 401, deleted user 401, fan 403 / admin 200, DB role overrides token, admin seed idempotent under concurrency, Argon2id persisted, 4 DB CHECK constraints. Live smoke test via Vite proxy OK. `ruff`: clean.
 
 ## Risks / blockers
-1. Neon free tier compute-hour cap vs. a simulator writing every 3 s, 24/7: likely exceeds the free monthly hours. Verify the limit before Phase 4 deploy; alternatives: Supabase free (session pooler), or a self-hosted Postgres on the VM.
-2. GitHub remote not yet confirmed (user to create repo and push).
+1. Storage: ~35k balls/day (~1.4M rows by 31 Jan); check against Neon free storage before deploy, plan retention if needed.
+2. Neon free tier compute-hour cap vs. a simulator writing every 3 s, 24/7: likely exceeds the free monthly hours. Verify the limit before Phase 4 deploy; alternatives: Supabase free (session pooler), or a self-hosted Postgres on the VM.
+3. GitHub remote not yet confirmed (user to create repo and push).
 
 ## Next step
-Phase 3: scoring engine (pure, unit-tested), simulator loop (one ball <=3 s), match_state/balls tables, seq persistence across restarts and loops, leader lock, GET /api/matches, GET /balls?since.
+Phase 4: /ws?matchId&since with race-free replay-to-live, Redis Pub/Sub fan-out across 2 instances, gap refill from DB on lost Redis events, 50+ client load test (every ball to every client within 1 s).

@@ -4,7 +4,18 @@ these classes mirror them for queries."""
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, String, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+    Text,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -18,4 +29,69 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(60))
     password_hash: Mapped[str] = mapped_column(Text)
     role: Mapped[str] = mapped_column(String(10), server_default="fan")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Match(Base):
+    __tablename__ = "matches"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    title: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MatchState(Base):
+    """One row per match: the serialisation point for every delivery (row lock) and the
+    simulator leadership lease (leader + lease_until, checked inside that same lock)."""
+
+    __tablename__ = "match_state"
+
+    match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"), primary_key=True)
+    last_seq: Mapped[int] = mapped_column(BigInteger, server_default="0")
+    game_no: Mapped[int] = mapped_column(Integer)
+    state: Mapped[dict] = mapped_column(JSONB)
+    leader: Mapped[str | None] = mapped_column(String(80))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Game(Base):
+    __tablename__ = "games"
+
+    match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"), primary_key=True)
+    game_no: Mapped[int] = mapped_column(Integer, primary_key=True)
+    batting_first: Mapped[int] = mapped_column(SmallInteger)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[str | None] = mapped_column(String(120))
+
+
+class Ball(Base):
+    """One row per delivery. Player columns are batting/bowling-order indexes into the
+    fictional rosters (compact: ~1.4M rows expected by the end of January)."""
+
+    __tablename__ = "balls"
+
+    match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"), primary_key=True)
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    game_no: Mapped[int] = mapped_column(Integer)
+    innings: Mapped[int] = mapped_column(SmallInteger)
+    batting_team: Mapped[int] = mapped_column(SmallInteger)
+    over: Mapped[int] = mapped_column(SmallInteger)
+    ball: Mapped[int] = mapped_column(SmallInteger)
+    legal: Mapped[bool] = mapped_column(Boolean)
+    batter: Mapped[int] = mapped_column(SmallInteger)
+    non_striker: Mapped[int] = mapped_column(SmallInteger)
+    bowler: Mapped[int] = mapped_column(SmallInteger)
+    runs_bat: Mapped[int] = mapped_column(SmallInteger)
+    extra_type: Mapped[str | None] = mapped_column(String(6))
+    extra_runs: Mapped[int] = mapped_column(SmallInteger)
+    boundary: Mapped[bool] = mapped_column(Boolean)
+    wicket_kind: Mapped[str | None] = mapped_column(String(8))
+    player_out: Mapped[int | None] = mapped_column(SmallInteger)
+    free_hit: Mapped[bool] = mapped_column(Boolean)
+    score_runs: Mapped[int] = mapped_column(SmallInteger)
+    score_wkts: Mapped[int] = mapped_column(SmallInteger)
+    score_legal: Mapped[int] = mapped_column(SmallInteger)
+    marker: Mapped[str | None] = mapped_column(String(12))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

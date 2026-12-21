@@ -7,7 +7,7 @@ in development a random per-process secret is generated.
 import secrets
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     db_pool_size: int = 4
     db_max_overflow: int = 2
     redis_url: str = ""
+
+    # Simulator: the competition requires a delivery at least every 3 s; 2.5 s leaves margin
+    # for database latency (ticks are fixed-rate, so latency never accumulates).
+    simulator_enabled: bool = True
+    ball_interval_seconds: float = Field(default=2.5, gt=0, le=3.0)
 
     # Auth
     jwt_secret: str = ""
