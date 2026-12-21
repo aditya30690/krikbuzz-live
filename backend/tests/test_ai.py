@@ -1,0 +1,332 @@
+"""Phase 6 AI: provider fallback, grounded commentary, Ask the Match, summaries, moderation.
+
+No real AI provider is ever called: HTTP is mocked (httpx.MockTransport) or a fake LLM is
+injected, so these tests are deterministic and cost no quota.
+"""
+
+import asyncio
+import json
+import re
+import uuid
+
+import httpx
+import pytest
+
+from app.ai import ask as ask_mod
+from app.ai.commentary import (
+    BATCH,
+    CommentaryService,
+    ball_line,
+    fingerprint,
+    grounded,
+    parse_batch,
+    project,
+    template,
+)
+from app.ai.facts import load_facts
+from app.ai.llm import LLM, AIUnavailable, Model, Reply
+from app.ai.summary import summarise
+from app.routes.ai import ensure_summaries
+
+pytestmark = pytest.mark.anyio
+
+
+# ---------------------------------------------------------------- helpers
+class FakeLLM:
+    def __init__(self, fn):
+        self.fn, self.calls = fn, []
+
+    def enabled(self, task):
+        return True
+
+    async def complete(self, task, system, user, **kw):
+        self.calls.append((task, user))
+        out = self.fn(task, user)
+        if isinstance(out, Exception):
+            raise out
+        if asyncio.iscoroutine(out):
+            out = await out
+        return Reply(out, "fake:model")
+
+
+def mock_llm(handler, chains):
+    llm = LLM("groq-test-key", "gemini-test-key", chains)
+    llm._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return llm
+
+
+def groq_ok(text, remaining="99"):
+    return httpx.Response(
+        200,
+        json={"choices": [{"message": {"content": text}}], "usage": {"total_tokens": 5}},
+        headers={"x-ratelimit-remaining-requests": remaining, "x-ratelimit-reset-requests": "9m"},
+    )
+
+
+def gemini_ok(text):
+    return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": text}]}}]})
+
+
+def sim_for(app):
+    return app.state.simulators["demo"]
+
+
+# ---------------------------------------------------------------- LLM provider chain
+async def test_llm_falls_back_to_gemini_and_benches_rate_limited_groq():
+    seen = []
+
+    def handler(req):
+        seen.append(req.url.host)
+        if "groq" in req.url.host:
+            assert req.headers["authorization"] == "Bearer groq-test-key"
+            return httpx.Response(429, headers={"retry-after": "30"})
+        assert req.headers["x-goog-api-key"] == "gemini-test-key"
+        return gemini_ok("from gemini")
+
+    llm = mock_llm(handler, {"t": [Model("groq", "g1"), Model("gemini", "m1")]})
+    r = await llm.complete("t", "sys", "hi", max_tokens=10, budget=5)
+    assert (r.text, r.model) == ("from gemini", "gemini:m1")
+    r2 = await llm.complete("t", "sys", "hi", max_tokens=10, budget=5)
+    assert r2.model == "gemini:m1"
+    assert seen.count("api.groq.com") == 1  # benched for retry-after: not retried
+    await llm.aclose()
+
+
+async def test_llm_timeout_raises_unavailable_and_benches():
+    async def slow(req):
+        await asyncio.sleep(2)
+        return groq_ok("late")
+
+    llm = mock_llm(slow, {"t": [Model("groq", "g1")]})
+    with pytest.raises(AIUnavailable):
+        await llm.complete("t", "s", "u", max_tokens=5, budget=0.5)
+    assert not llm.chains["t"][0].available()
+    await llm.aclose()
+
+
+async def test_llm_keeps_daily_reserve_and_skips_keyless_providers():
+    llm = mock_llm(lambda req: groq_ok("ok", remaining="10"), {"t": [Model("groq", "g", 10)]})
+    assert (await llm.complete("t", "s", "u", max_tokens=5, budget=5)).text == "ok"
+    assert not llm.chains["t"][0].available()  # reserve reached: benched until reset
+    with pytest.raises(AIUnavailable):
+        await llm.complete("t", "s", "u", max_tokens=5, budget=5)
+    await llm.aclose()
+    keyless = LLM("", "", {"t": [Model("groq", "g"), Model("gemini", "m")]})
+    assert not keyless.enabled("t")
+    await keyless.aclose()
+
+
+# ---------------------------------------------------------------- commentary
+async def test_projection_matches_what_is_actually_bowled(app):
+    sim = sim_for(app)
+    await sim.bowl()
+    state, last = sim.snapshot
+    projected = project("demo", state, last, last + 15)
+    actual = [await sim.bowl() for _ in range(15)]
+    assert [fingerprint(b) for b in projected] == [fingerprint(b) for b in actual]
+
+
+async def test_every_ball_carries_labelled_commentary_in_ws_and_rest(app, client):
+    b = await sim_for(app).bowl()
+    assert b["commentary"]["source"] in ("ai", "template") and b["commentary"]["text"]
+    r = await client.get(f"/api/matches/demo/balls?since={b['seq'] - 1}")
+    assert r.json()["balls"][0]["commentary"] == b["commentary"]
+
+
+async def test_lookahead_ai_lines_are_used_and_divergence_falls_back(app, client):
+    sim = sim_for(app)
+    await sim.bowl()
+
+    def write(task, user):  # a well-behaved model: grounded line per input
+        return "\n".join(
+            f"{ln.split('|')[0]}|{ln.split('|')[2].split(', batter ')[1]} faces it."
+            for ln in user.splitlines()
+        )
+
+    svc = CommentaryService(FakeLLM(write), sim)
+    old = sim.annotate
+    sim.annotate = svc.annotate
+    try:
+        assert await svc.plan_once() == BATCH
+        assert await svc.plan_once() == 0  # window full: no extra AI call
+        b = await sim.bowl()
+        assert b["commentary"] == {"text": f"{b['batter']['name']} faces it.", "source": "ai"}
+        r = await client.get(f"/api/matches/demo/balls?since={b['seq'] - 1}")
+        assert r.json()["balls"][0]["commentary"]["source"] == "ai"
+        forced = await sim.bowl(forced="six")  # future changed: stale lines dropped
+        if forced["commentary"]["source"] == "template":
+            assert all(s < forced["seq"] for s in svc.cache)
+    finally:
+        sim.annotate = old
+
+
+def _ball(**over):
+    b = {
+        "seq": 7, "label": "3.2", "game": 1, "innings": 1, "over": 3, "ball": 2,
+        "battingTeam": "MON", "batter": {"id": 0, "name": "Aarav Mehta"},
+        "nonStriker": {"id": 1, "name": "Kabir Rao"}, "bowler": {"id": 9, "name": "Ishaan Bhatt"},
+        "runs": 4, "runsBat": 4, "extras": None, "boundary": True, "wicket": None,
+        "freeHit": False, "event": "FOUR", "marker": None,
+        "score": {"runs": 31, "wickets": 1, "overs": "3.2", "legalBalls": 20, "runRate": 9.3},
+    }  # fmt: skip
+    return b | over
+
+
+def test_grounding_rejects_invented_numbers_and_unrelated_players():
+    b = _ball()
+    assert "bowler Ishaan Bhatt, batter Aarav Mehta|FOUR|MON 31/1" in ball_line(b)
+    assert not grounded("Bhatt smashes a FOUR!", b)  # bowler credited with the shot
+    assert not grounded("Mehta bowls a FOUR.", b)
+    assert not grounded("Mehta rockets to 31 with a FOUR.", b)  # team total as his score
+    assert not grounded("Bhatt unleashes a four.", b)
+    assert grounded("Bhatt concedes a FOUR as Mehta drives.", b)
+    assert grounded("Mehta drives Bhatt for FOUR, MON move to 31.", b)
+    assert not grounded("Mehta brings up his 50 with a four!", b)  # invented milestone
+    assert not grounded("Mehta has hit 3 fours today.", b)
+    assert not grounded("Mehta races to a fifty with that four!", b)  # number words too
+    assert not grounded("Two in two for Bhatt? No, FOUR.", b)
+    from app.cricket.teams import TEAMS
+
+    other = next(
+        p
+        for t in TEAMS
+        for p in t["players"]
+        if p not in ("Aarav Mehta", "Kabir Rao", "Ishaan Bhatt")
+    )
+    assert not grounded(f"{other.split()[-1]} applauds from the dugout.", b)
+    assert not grounded("x" * 200, b)
+
+
+def test_parse_batch_keeps_only_grounded_lines_and_templates_are_deterministic():
+    b = _ball()
+    text = "7|Mehta cracks it for four!\n8|stray\n7 no pipe\n```"
+    assert parse_batch(text, {7: b}) == {7: "Mehta cracks it for four!"}
+    assert parse_batch("7|Mehta's 100th boundary!", {7: b}) == {}
+    t = template(b)
+    assert t == template(b) and ("Mehta" in t or "Bhatt" in t)
+
+
+# ---------------------------------------------------------------- Ask the Match
+async def test_ask_contract_and_router_answers_from_stored_data(app, client):
+    sim = sim_for(app)
+    for _ in range(3):
+        await sim.bowl()
+    st, _ = sim.snapshot
+    r = await client.post("/api/matches/demo/ask", json={"question": "What's the score?"})
+    assert r.status_code == 200 and list(r.json()) == ["answer"]
+    assert f"{st['runs']}/{st['wkts']}" in r.json()["answer"]
+    r = await client.post("/api/matches/demo/ask", json={"question": "  "})
+    assert r.status_code == 422
+    r = await client.post("/api/matches/nope/ask", json={"question": "score?"})
+    assert r.status_code == 404
+
+
+async def test_ask_refuses_without_ai_and_never_invents(app, client):
+    r = await client.post("/api/matches/demo/ask", json={"question": "Who will win the IPL?"})
+    assert r.json()["answer"] in (ask_mod.UNVERIFIED, ask_mod.REFUSAL)
+
+
+async def test_ask_verification_rejects_fabrications(app):
+    sim = sim_for(app)
+    await sim.bowl()
+    async with app.state.sessionmaker() as db:
+        f = await load_facts(db, "demo")
+    facts = f.by_id()
+    fid, text = next((k, v) for k, v in facts.items() if "batting:" in v)
+    name = text.split(": ", 1)[1].split(" (")[0]
+    runs = re.search(r"\) (\d+) runs", text).group(1)
+
+    def reply(answer, cited, supported=True):
+        return FakeLLM(
+            lambda *_: json.dumps({"supported": supported, "answer": answer, "facts": cited})
+        )
+
+    q = "How is the opener going?"
+    good, _ = await ask_mod.answer(q, f, reply(f"{name} has {runs} runs.", [fid]))
+    assert good == f"{name} has {runs} runs."
+    for bad in (
+        reply(f"{name} has {int(runs) + 137} runs.", [fid]),  # invented number
+        reply(f"{name} has {runs} runs.", ["F999"]),  # unknown fact id
+        reply(f"{name} has {runs} runs.", []),  # nothing cited
+        FakeLLM(lambda *_: "not json"),
+    ):
+        assert (await ask_mod.answer(q, f, bad))[0] == ask_mod.UNVERIFIED
+    unsupported = await ask_mod.answer("Who is the umpire?", f, reply("", [], supported=False))
+    assert unsupported == (ask_mod.REFUSAL, "refusal")
+    down = await ask_mod.answer(q, f, FakeLLM(lambda *_: AIUnavailable("down")))
+    assert down[1] == "refusal" and "busy" in down[0]
+
+
+# ---------------------------------------------------------------- innings summary (G2)
+async def _finish_innings(sim):
+    for _ in range(40):
+        b = await sim.bowl(forced="wicket")
+        if b["marker"] in ("innings_end", "match_end"):
+            return b
+    raise AssertionError("innings did not end")
+
+
+async def test_innings_summary_has_three_grounded_highlights(app, client):
+    sim = sim_for(app)
+    end = await _finish_innings(sim)
+
+    def rewrite(task, user):
+        src = user.splitlines()
+        return json.dumps({"highlights": [f"What a show! {src[0]}", "He hit 999 sixes!", src[2]]})
+
+    made = await ensure_summaries(app.state.sessionmaker, FakeLLM(rewrite), "demo", end["game"])
+    s = next(x for x in made if x["innings"] == end["innings"])
+    assert s["type"] == "summary" and len(s["highlights"]) == 3 and s["source"] == "ai"
+    assert s["highlights"][0].startswith("What a show!")
+    assert "999" not in s["highlights"][1]  # fabricated rewrite replaced by the verified fact
+    again = await ensure_summaries(app.state.sessionmaker, FakeLLM(rewrite), "demo", end["game"])
+    assert all(x["innings"] != end["innings"] for x in again)  # idempotent
+    r = await client.get("/api/matches/demo/summaries")
+    assert any(
+        x["game"] == end["game"] and x["innings"] == end["innings"] for x in r.json()["summaries"]
+    )
+
+
+async def test_summary_template_when_ai_unavailable(app):
+    end = await _finish_innings(sim_for(app))
+    async with app.state.sessionmaker() as db:
+        f = await load_facts(db, "demo", end["game"])
+    s = await summarise(f.innings[end["innings"]], FakeLLM(lambda *_: AIUnavailable("x")))
+    assert s["source"] == "template" and len(s["highlights"]) == 3
+
+
+# ---------------------------------------------------------------- AI moderation
+async def _fan(client):
+    email = f"ai_{uuid.uuid4().hex[:10]}@example.test"
+    r = await client.post("/api/auth/signup", json={"email": email, "password": "fan-password-123"})
+    return {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+async def test_ai_moderation_blocks_with_422_and_fails_open(app, client):
+    old = app.state.llm
+    try:
+        app.state.llm = FakeLLM(
+            lambda task, text: json.dumps(
+                {
+                    "block": "rot in" in text,
+                    "category": "harassment" if "rot in" in text else "none",
+                }
+            )
+        )
+        h = await _fan(client)
+        tag = uuid.uuid4().hex[:6]
+        r = await client.post(
+            "/api/matches/demo/chat", headers=h, json={"text": f"hope you rot in a ditch {tag}"}
+        )
+        assert r.status_code == 422 and "harassment" in r.json()["detail"]
+        r = await client.post(
+            "/api/matches/demo/chat", headers=h, json={"text": f"they destroyed that over {tag}"}
+        )
+        assert r.status_code == 201
+        app.state.llm = FakeLLM(lambda *_: AIUnavailable("down"))
+        r = await client.post(
+            "/api/matches/demo/chat", headers=h, json={"text": f"great catch {tag}"}
+        )
+        assert r.status_code == 201  # AI down: local filter already passed, so allow
+    finally:
+        app.state.llm = old

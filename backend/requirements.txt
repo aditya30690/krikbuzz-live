@@ -1,10 +1,11 @@
 # Runtime dependencies, pinned exactly for reproducible builds.
-fastapi==0.168.3
-uvicorn[standard]==0.58.0
-pydantic-settings==2.16.4
-SQLAlchemy[asyncio]==2.1.10
-asyncpg==0.32.0
 alembic==1.20.1
 argon2-cffi==25.1.0
+asyncpg==0.32.0
+fastapi==0.168.3
+httpx==0.29.0
+pydantic-settings==2.16.4
 PyJWT==2.15.1
 redis==8.2.1
+SQLAlchemy[asyncio]==2.1.10
+uvicorn[standard]==0.58.0

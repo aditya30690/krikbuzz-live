@@ -20,7 +20,7 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
-from app.cricket.views import ball_json
+from app.cricket.views import ball_json, balls_with_commentary
 from app.models import Ball, MatchState
 from app.realtime.hub import Client, dumps
 
@@ -30,17 +30,17 @@ PAGE = 500
 
 
 async def _balls_after(maker, match_id: str, after: int, before: int | None = None) -> list:
-    q = select(Ball).where(Ball.match_id == match_id, Ball.seq > after)
+    q = balls_with_commentary(match_id).where(Ball.seq > after)
     if before is not None:
         q = q.where(Ball.seq < before)
     async with maker() as db:
-        return list((await db.scalars(q.order_by(Ball.seq).limit(PAGE))).all())
+        return list((await db.execute(q.order_by(Ball.seq).limit(PAGE))).all())
 
 
 async def _send_rows(ws: WebSocket, match_id: str, rows: list) -> int:
-    for r in rows:
-        await ws.send_text(dumps(ball_json(match_id, r)))
-    return rows[-1].seq
+    for r, c in rows:
+        await ws.send_text(dumps(ball_json(match_id, r, commentary=c)))
+    return rows[-1][0].seq
 
 
 @router.websocket("/ws")

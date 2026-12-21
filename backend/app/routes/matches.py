@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.cricket.engine import FORCEABLE, GameState
 from app.cricket.simulator import Simulator
-from app.cricket.views import ball_json, state_json
+from app.cricket.views import ball_json, balls_with_commentary, state_json
 from app.deps import DB, AdminUser
 from app.models import Ball, Match, MatchState
 
@@ -64,14 +64,14 @@ async def list_balls(
     """Balls with seq > since, ascending. Without `since`, the most recent `limit` balls.
     Pages are capped at 1000; `hasMore` tells the client to ask again from the last seq."""
     _, state = await _load(db, match_id)
-    q = select(Ball).where(Ball.match_id == match_id)
+    q = balls_with_commentary(match_id)
     if since is not None:
-        rows = (await db.scalars(q.where(Ball.seq > since).order_by(Ball.seq).limit(limit))).all()
+        rows = (await db.execute(q.where(Ball.seq > since).order_by(Ball.seq).limit(limit))).all()
     else:
-        rows = list(reversed((await db.scalars(q.order_by(Ball.seq.desc()).limit(limit))).all()))
-    last = rows[-1].seq if rows else (since or 0)
+        rows = list(reversed((await db.execute(q.order_by(Ball.seq.desc()).limit(limit))).all()))
+    last = rows[-1][0].seq if rows else (since or 0)
     return {
-        "balls": [ball_json(match_id, b) for b in rows],
+        "balls": [ball_json(match_id, b, commentary=c) for b, c in rows],
         "lastSeq": state.last_seq,
         "hasMore": last < state.last_seq,
     }

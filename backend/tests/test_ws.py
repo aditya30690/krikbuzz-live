@@ -41,6 +41,13 @@ async def next_msg(c, timeout=5.0) -> dict:
     return json.loads(await asyncio.wait_for(c.recv(), timeout))
 
 
+async def next_ball(c, timeout=5.0) -> dict:
+    """Next ball message, skipping other live types (leaderboard, chat, summary)."""
+    while (m := await next_msg(c, timeout))["type"] != "ball":
+        pass
+    return m
+
+
 async def until_live(c) -> list[dict]:
     """Collect replayed balls until the 'live' marker."""
     hello = await next_msg(c)
@@ -63,8 +70,8 @@ async def test_replay_then_live_in_order_within_one_second(app, ws_url):
         assert [b["seq"] for b in replay] == list(range(start + 1, start + 6))
         for _ in range(3):
             bowled = await sim(app).bowl()
-            got = await next_msg(c)
-            assert got["type"] == "ball" and got["seq"] == bowled["seq"]
+            got = await next_ball(c)
+            assert got["seq"] == bowled["seq"]
             assert time.time() * 1000 - got["ts"] <= 1000
 
 
@@ -72,7 +79,7 @@ async def test_without_since_starts_live(app, ws_url):
     async with connect(f"{ws_url}?matchId=demo") as c:
         assert await until_live(c) == []
         bowled = await sim(app).bowl()
-        assert (await next_msg(c))["seq"] == bowled["seq"]
+        assert (await next_ball(c))["seq"] == bowled["seq"]
 
 
 async def test_handoff_race_many_clients_no_gaps_no_duplicates(app, ws_url):
@@ -119,8 +126,8 @@ async def test_lost_bus_message_is_refilled_from_database(app, ws_url):
         lost = await s.bowl()  # committed but never published (lost Redis event)
         s.listeners = listeners
         nxt = await s.bowl()
-        assert (await next_msg(c))["seq"] == lost["seq"]
-        assert (await next_msg(c))["seq"] == nxt["seq"]
+        assert (await next_ball(c))["seq"] == lost["seq"]
+        assert (await next_ball(c))["seq"] == nxt["seq"]
 
 
 async def test_lost_last_message_recovered_by_watchdog(app, ws_url):
@@ -128,11 +135,11 @@ async def test_lost_last_message_recovered_by_watchdog(app, ws_url):
     async with connect(f"{ws_url}?matchId=demo") as c:
         await until_live(c)
         await s.bowl()
-        await next_msg(c)  # gives the hub a baseline
+        await next_ball(c)  # gives the hub a baseline
         listeners, s.listeners = s.listeners, []
         lost = await s.bowl()
         s.listeners = listeners
-        got = await next_msg(c, timeout=app.state.hub.stall_after + 2)
+        got = await next_ball(c, timeout=app.state.hub.stall_after + 2)
         assert got["seq"] == lost["seq"]
 
 

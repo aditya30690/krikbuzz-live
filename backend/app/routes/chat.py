@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.deps import DB, CurrentUser
 from app.models import ChatMessage, MatchState, User
 from app.realtime.hub import dumps
-from app.services.moderation import local_verdict
+from app.services.moderation import ai_verdict, local_verdict
 
 router = APIRouter(prefix="/api/matches", tags=["chat"])
 
@@ -59,7 +59,10 @@ async def post_chat(match_id: str, body: ChatIn, request: Request, user: Current
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             headers={"Retry-After": str(max(1, round(wait + 0.49)))},
         )
-    reason = local_verdict(body.text)
+    # Layer 1 (deterministic) first; the AI layer only sees what layer 1 lets through.
+    reason = local_verdict(body.text) or await ai_verdict(
+        body.text, getattr(request.app.state, "llm", None)
+    )
     if reason:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Message blocked by moderation: {reason}"

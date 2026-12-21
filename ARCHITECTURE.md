@@ -24,10 +24,14 @@ Exactly one instance (the holder of a lease in `match_state`) runs the simulator
 | Settlement in the same transaction as the ball that ends the over | Every accepted prediction is settled exactly once; no settlement job to fail |
 | Rate limits: atomic Redis Lua sliding window on the Redis clock | Correct across instances without clock skew; one command per attempt |
 | Moderation layer 1 is deterministic (normalised word/threat filter) | Instant and always available; the AI layer (Phase 6) adds context, this remains the fallback |
-| AI work is asynchronous and never blocks the ball feed | Balls go out immediately; commentary follows as a separate message |
-| AI answers built only from a structured facts object computed by SQL | Grounding; deterministic fallbacks are labelled as such |
+| Commentary by look-ahead: the simulator is deterministic (RNG seeded by match and seq), so the leader projects the next 90 deliveries and gets all their lines in ONE AI call; at bowl time the line is matched by an exact fingerprint and stored in the ball's transaction | Every ball has commentary on the same message with zero added latency; ~384 calls/day instead of ~34,500. An admin-forced ball changes the future: stale lines are dropped and labelled templates fill in until the next batch |
+| AI commentary lines are checked per ball: every number (digits or words like "fifty") must be in that ball's data, no uninvolved player may be named, the bowler is never credited with a shot, the team total never presented as a player's score | Ungrounded lines are rejected (measured 71-79% accepted live) and replaced by `source:"template"` lines |
+| Ask the Match: deterministic router for common questions, else the LLM gets ONLY numbered facts (F1..Fn computed from stored balls) and must cite the ids it used; every number and player in the answer must appear in the cited facts | No invented statistics; anything unverifiable becomes an honest refusal. Answers cached per data version |
+| Innings summary: 3 highlights chosen deterministically (top scorer, best bowler, most expensive over), the AI only rephrases; each rewrite must keep exactly the numbers and players of its source | G2 grounded by construction; idempotent insert (primary key + ON CONFLICT) so 2 instances never duplicate |
+| AI provider chain per task: Groq first, Gemini fallback; overall time budget per request; 429 benches a model for `retry-after`; a daily reserve keeps shared models for Ask; keys absent → AI off, templates on | Free-tier quotas are never exceeded and AI outages degrade to labelled deterministic output, never to errors |
+| Moderation AI runs after the local filter with a 2.5 s budget and fails open | Chat stays responsive; unambiguous abuse is still always blocked by layer 1 |
 
-## Data model (migrations 0001 users, 0002 matches/match_state/games/balls)
+## Data model (migrations 0001 users, 0002 matches/match_state/games/balls, 0003 predictions/chat, 0004 commentary/innings_summaries)
 | Table | Purpose / key constraints |
 |---|---|
 | `users` | email unique, argon2id hash, `role` CHECK in (`fan`,`admin`) |
@@ -54,6 +58,7 @@ Exactly one instance (the holder of a lease in `match_state`) runs the simulator
 | GET | `/api/matches/:id/leaderboard` | — | `{"leaderboard":[...]}` |
 | POST | `/api/matches/:id/chat` | `{text}` | message object; 422 if blocked, 429 if rate-limited |
 | POST | `/api/matches/:id/ask` | `{question}` | `{"answer":"..."}` |
+| GET | `/api/matches/:id/summaries` | — | `{"summaries":[...]}` (3 highlights each) |
 | POST | `/api/matches/:id/simulate` | admin only | 403 for fans |
 
 Authenticated routes use `Authorization: Bearer <token>`. Errors are `{"detail": "..."}`.
@@ -65,6 +70,8 @@ Authenticated routes use `Authorization: Bearer <token>`. Errors are `{"detail":
 | Neon Postgres | 100 CU-hours/month, 1 GB storage, 5 GB egress/month | 24/7 writes keep the 0.25 CU minimum awake: ~186 CU-h/month. Storage ~190 B/ball × ~1.4M ≈ 270 MB (+ commentary later) | **Compute exceeds free tier** for production; fine for development with idle pause |
 | Redis Cloud Essentials free (Singapore, Redis 8.8, no TLS) | 30 MB, ~30 connections, ~100 ops/s, ~5 GB/month bandwidth (third-party figures, verify in console) | ~35k publishes/day × ~0.8 KB × (1 publish + 2 subscribers) ≈ 2.5 GB/month; 2 instances × ~3 connections | Fits |
 | Upstash Redis free | 500K commands/month | ~1.05M publishes/month | Does not fit |
+| Groq free (measured from response headers on this account) | 100 requests/day and 8,000 tokens/min **per model** (gpt-oss-20b, gpt-oss-120b, qwen3.8-27b; safeguard-20b: 2,000 TPM) | Commentary ~384 batches/day × ~4.4K tokens (measured, 2.7 s); Ask/summary/moderation calls are few (router and caches answer most) | Groq covers ~190 batches/day on 2 models; the rest falls to Gemini, then labelled templates. Never paid: no billing configured |
+| Gemini API free (flash-lite models) | Daily limits not published for this account; verified working: gemini-3.5-flash-lite, gemini-3.1-flash-lite | Fallback for the remaining commentary batches | Unverified ceiling; if hit, templates (labelled) |
 
 ## Trade-offs
 | Choice | Trade-off |

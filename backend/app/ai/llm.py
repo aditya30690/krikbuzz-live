@@ -1,0 +1,235 @@
+"""LLM access with a per-task fallback chain (Groq first, Gemini second), built for free tiers.
+
+Each model tracks its own health:
+- quota: Groq's x-ratelimit-remaining-requests / reset headers; a model with no requests
+  left is skipped until its reset time, so we never hit paid usage or burn 429s.
+- 429 / 5xx / timeout: the model is benched (retry-after if given, else exponential backoff).
+Callers always get either text or AIUnavailable, never a hang: every call has a deadline,
+and callers have a deterministic fallback.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+
+import httpx
+
+log = logging.getLogger("krikbuzz.ai")
+
+
+class AIUnavailable(Exception):
+    pass
+
+
+@dataclass
+class Reply:
+    text: str
+    model: str
+    tokens: int = 0
+
+
+@dataclass
+class Model:
+    provider: str  # "groq" | "gemini"
+    name: str
+    reserve: int = 0  # keep this many daily requests for other tasks
+    blocked_until: float = 0.0
+    failures: int = 0
+    remaining: int | None = None
+    calls: int = field(default=0)
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider}:{self.name}"
+
+    def available(self) -> bool:
+        if time.monotonic() < self.blocked_until:
+            return False
+        return self.remaining is None or self.remaining > self.reserve
+
+    def bench(self, seconds: float) -> None:
+        self.blocked_until = max(self.blocked_until, time.monotonic() + seconds)
+
+
+_DUR = re.compile(r"(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?(?:([\d.]+)ms)?")
+
+
+def _parse_duration(v: str | None) -> float | None:
+    """Groq reset headers look like '2m59.56s', '7.66s' or '120ms'."""
+    if not v:
+        return None
+    m = _DUR.fullmatch(v.strip())
+    if not m:
+        return None
+    h, mi, s, ms = m.groups()
+    return int(h or 0) * 3600 + int(mi or 0) * 60 + float(s or 0) + float(ms or 0) / 1000
+
+
+class LLM:
+    def __init__(self, groq_key: str, gemini_key: str, chains: dict[str, list[Model]]) -> None:
+        self.groq_key, self.gemini_key = groq_key, gemini_key
+        # Only keep models whose provider has a key (tests and keyless dev get none).
+        self.chains = {
+            task: [
+                m
+                for m in models
+                if (m.provider == "groq" and groq_key) or (m.provider == "gemini" and gemini_key)
+            ]
+            for task, models in chains.items()
+        }
+        self._http = httpx.AsyncClient(
+            timeout=httpx.Timeout(20, connect=5), limits=httpx.Limits(max_connections=20)
+        )
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    def enabled(self, task: str) -> bool:
+        return bool(self.chains.get(task))
+
+    async def complete(
+        self,
+        task: str,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int,
+        budget: float,
+        json_mode: bool = False,
+    ) -> Reply:
+        """Try each available model in the task's chain until one answers within `budget` seconds
+        (overall deadline across the chain)."""
+        deadline = time.monotonic() + budget
+        last_err = "no AI model configured"
+        for m in self.chains.get(task, []):
+            left = deadline - time.monotonic()
+            if left <= 0.2:
+                break
+            if not m.available():
+                continue
+            try:
+                reply = await asyncio.wait_for(
+                    self._call(m, system, user, max_tokens, json_mode), timeout=left
+                )
+                m.failures = 0
+                return reply
+            except TimeoutError:
+                last_err = f"{m.label} timed out"
+                m.failures += 1
+                m.bench(min(60, 5 * 2**m.failures))
+            except AIUnavailable as exc:
+                last_err = str(exc)
+            log.info("ai fallback for %s: %s", task, last_err)
+        raise AIUnavailable(last_err)
+
+    # ------------------------------------------------------------------ providers
+    async def _call(
+        self, m: Model, system: str, user: str, max_tokens: int, json_mode: bool
+    ) -> Reply:
+        m.calls += 1
+        try:
+            if m.provider == "groq":
+                return await self._groq(m, system, user, max_tokens, json_mode)
+            return await self._gemini(m, system, user, max_tokens, json_mode)
+        except httpx.HTTPError as exc:
+            m.failures += 1
+            m.bench(min(60, 5 * 2**m.failures))
+            raise AIUnavailable(f"{m.label} network error: {type(exc).__name__}") from None
+
+    def _handle_status(self, m: Model, r: httpx.Response) -> None:
+        if r.status_code == 200:
+            return
+        if r.status_code == 429:
+            wait = _parse_duration(r.headers.get("retry-after") and f"{r.headers['retry-after']}s")
+            m.bench(wait if wait else 60)
+            raise AIUnavailable(f"{m.label} rate-limited")
+        m.failures += 1
+        m.bench(min(120, 5 * 2**m.failures) if r.status_code >= 500 else 300)
+        raise AIUnavailable(f"{m.label} HTTP {r.status_code}")
+
+    async def _groq(
+        self, m: Model, system: str, user: str, max_tokens: int, json_mode: bool
+    ) -> Reply:
+        body: dict = {
+            "model": m.name,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "max_tokens": max_tokens,
+            "temperature": 0.7 if not json_mode else 0.2,
+        }
+        if m.name.startswith("openai/gpt-oss"):
+            body["reasoning_effort"] = "low"
+        elif m.name.startswith("qwen/"):
+            body["reasoning_effort"] = "none"
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        r = await self._http.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.groq_key}"},
+            json=body,
+        )
+        rem = r.headers.get("x-ratelimit-remaining-requests")
+        if rem is not None and rem.isdigit():
+            m.remaining = int(rem)
+            if m.remaining <= m.reserve:  # daily budget for this task used: wait for reset
+                m.bench(_parse_duration(r.headers.get("x-ratelimit-reset-requests")) or 3600)
+        self._handle_status(m, r)
+        data = r.json()
+        text = (data["choices"][0]["message"].get("content") or "").strip()
+        if not text:
+            raise AIUnavailable(f"{m.label} empty reply")
+        return Reply(text, m.label, data.get("usage", {}).get("total_tokens", 0))
+
+    async def _gemini(
+        self, m: Model, system: str, user: str, max_tokens: int, json_mode: bool
+    ) -> Reply:
+        cfg: dict = {"maxOutputTokens": max_tokens, "temperature": 0.7 if not json_mode else 0.2}
+        if json_mode:
+            cfg["responseMimeType"] = "application/json"
+        r = await self._http.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{m.name}:generateContent",
+            headers={"x-goog-api-key": self.gemini_key},
+            json={
+                "systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": user}]}],
+                "generationConfig": cfg,
+            },
+        )
+        self._handle_status(m, r)
+        data = r.json()
+        try:
+            parts = data["candidates"][0]["content"]["parts"]
+            text = "".join(p.get("text", "") for p in parts).strip()
+        except (KeyError, IndexError):
+            raise AIUnavailable(f"{m.label} blocked or empty reply") from None
+        if not text:
+            raise AIUnavailable(f"{m.label} empty reply")
+        return Reply(text, m.label, data.get("usageMetadata", {}).get("totalTokenCount", 0))
+
+
+def default_chains() -> dict[str, list[Model]]:
+    """Per-task chains. Every Groq model has its own 100 requests/day on the free tier, so
+    tasks get separate models and keep a reserve where they share one."""
+    return {
+        "commentary": [
+            Model("groq", "openai/gpt-oss-20b"),
+            Model("groq", "qwen/qwen3.8-27b", reserve=10),
+            Model("gemini", "gemini-3.5-flash-lite"),
+            Model("gemini", "gemini-3.1-flash-lite"),
+        ],
+        "ask": [
+            Model("groq", "openai/gpt-oss-120b", reserve=10),
+            Model("gemini", "gemini-3.5-flash-lite"),
+        ],
+        "summary": [
+            Model("groq", "openai/gpt-oss-120b"),
+            Model("gemini", "gemini-3.1-flash-lite"),
+        ],
+        "moderation": [
+            Model("groq", "openai/gpt-oss-safeguard-20b"),
+            Model("gemini", "gemini-3.1-flash-lite"),
+        ],
+    }

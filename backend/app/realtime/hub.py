@@ -20,10 +20,9 @@ import logging
 import time
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.cricket.views import ball_json
+from app.cricket.views import ball_json, balls_with_commentary
 from app.models import Ball
 
 log = logging.getLogger("krikbuzz.hub")
@@ -116,13 +115,13 @@ class Hub:
 
     # ------------------------------------------------------------------ database recovery
     async def _refill(self, match_id: str, after: int, before: int | None) -> None:
-        q = select(Ball).where(Ball.match_id == match_id, Ball.seq > after)
+        q = balls_with_commentary(match_id).where(Ball.seq > after)
         if before is not None:
             q = q.where(Ball.seq < before)
         async with self.maker() as db:
-            rows = (await db.scalars(q.order_by(Ball.seq).limit(2000))).all()
-        for r in rows:
-            self._dispatch(match_id, r.seq, dumps(ball_json(match_id, r)))
+            rows = (await db.execute(q.order_by(Ball.seq).limit(2000))).all()
+        for r, c in rows:
+            self._dispatch(match_id, r.seq, dumps(ball_json(match_id, r, commentary=c)))
 
     async def catch_up(self, match_id: str) -> None:
         async with self._lock(match_id):

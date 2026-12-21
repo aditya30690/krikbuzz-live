@@ -24,8 +24,9 @@ def _event(b) -> str | None:
     return None
 
 
-def ball_json(match_id: str, b, ts_ms: int | None = None) -> dict:
-    """`b` is a Ball row (or any object with the same attributes)."""
+def ball_json(match_id: str, b, ts_ms: int | None = None, commentary=None) -> dict:
+    """`b` is a Ball row (or any object with the same attributes); `commentary` an optional
+    Commentary row."""
     bat_team, bowl_team = b.batting_team, 1 - b.batting_team
     out = {
         "type": "ball",
@@ -61,6 +62,8 @@ def ball_json(match_id: str, b, ts_ms: int | None = None) -> dict:
             "runRate": run_rate(b.score_runs, b.score_legal),
         },
     }
+    if commentary is not None:
+        out["commentary"] = {"text": commentary.text, "source": commentary.source}
     if ts_ms is not None:
         out["ts"] = ts_ms
     elif getattr(b, "created_at", None) is not None:
@@ -122,3 +125,13 @@ def state_json(st: GameState) -> dict:
         "bowler": bowler,
         "freeHit": st.free_hit,
     }
+
+
+def balls_with_commentary(match_id: str):
+    """SELECT (Ball, Commentary|None) for a match; callers add filters and ordering."""
+    from sqlalchemy import and_, select
+
+    from app.models import Ball, Commentary
+
+    on = and_(Commentary.match_id == Ball.match_id, Commentary.seq == Ball.seq)
+    return select(Ball, Commentary).outerjoin(Commentary, on).where(Ball.match_id == match_id)

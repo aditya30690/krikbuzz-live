@@ -1,0 +1,296 @@
+"""One line of commentary for EVERY delivery, without ever delaying the live score.
+
+Look-ahead batching: the simulator is deterministic (RNG seeded by match and seq), so the
+leader projects the next deliveries from the current state and asks the LLM for all of
+their lines in ONE call, well before they are bowled. When a ball is bowled, its line is
+looked up in memory (a fingerprint must match exactly) and stored in the same transaction
+as the ball. ~575 calls/day instead of ~34,500.
+
+Grounding: each AI line may only use numbers and player names present in that ball's data;
+anything else is rejected and replaced by a deterministic template line, which is stored
+and sent with source="template" so fans can see it is not AI.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+import re
+from types import SimpleNamespace
+
+from app.ai.llm import LLM, AIUnavailable
+from app.cricket.engine import GameState, new_game, play_delivery
+from app.cricket.teams import TEAMS
+from app.cricket.views import ball_json
+
+log = logging.getLogger("krikbuzz.commentary")
+
+BATCH = 90  # deliveries per LLM call (~3.75 minutes of play; ~384 calls/day)
+LOW_WATER = 40  # refill when fewer than this many future balls have lines
+MAX_LEN = 160
+
+
+# ---------------------------------------------------------------- projection
+def project(match_id: str, state: dict, last_seq: int, upto_seq: int) -> list[dict]:
+    """Deliveries last_seq+1..upto_seq exactly as Simulator.bowl would produce them
+    (assuming no admin-forced balls in between)."""
+    st = GameState.from_json(state)
+    out = []
+    for seq in range(last_seq + 1, upto_seq + 1):
+        if st.finished:
+            st = new_game(st.game_no + 1, 1 - st.batting_first)
+        rec = play_delivery(st, random.Random(f"{match_id}:{seq}"))  # noqa: S311
+        result = rec.pop("result")
+        b = ball_json(match_id, SimpleNamespace(seq=seq, created_at=None, **rec), ts_ms=0)
+        if result:
+            b["result"] = result
+        out.append(b)
+    return out
+
+
+def fingerprint(b: dict) -> tuple:
+    ex = b.get("extras") or {}
+    wk = b.get("wicket") or {}
+    return (
+        b["seq"], b["game"], b["innings"], b["over"], b["ball"], b["batter"]["id"],
+        b["bowler"]["id"], b["runsBat"], ex.get("type"), ex.get("runs"), wk.get("kind"),
+        b["score"]["runs"], b["score"]["wickets"],
+    )  # fmt: skip
+
+
+# ---------------------------------------------------------------- ball facts
+def _surname(p: dict | None) -> str:
+    return p["name"].split()[-1] if p else ""
+
+
+def outcome(b: dict) -> str:
+    ex, wk = b.get("extras"), b.get("wicket")
+    if wk:
+        return f"WICKET {wk['kind']}, {wk['playerOut']['name']} out"
+    if ex and ex["type"] == "wide":
+        return f"wide, {ex['runs']} extra" + (" (to the boundary)" if b["boundary"] else "")
+    if ex and ex["type"] == "noball":
+        bat = f", {b['runsBat']} off the bat" if b["runsBat"] else ""
+        return f"no-ball{bat}, free hit next"
+    if ex:
+        return f"{'leg-bye' if ex['type'] == 'legbye' else 'bye'}, {ex['runs']} run(s)"
+    if b["event"] in ("FOUR", "SIX"):
+        return b["event"]
+    return "dot ball" if b["runs"] == 0 else f"{b['runs']} run(s)"
+
+
+def ball_line(b: dict) -> str:
+    tail = []
+    if b.get("freeHit"):
+        tail.append("this was a free hit")
+    if b.get("marker") == "over_end":
+        tail.append("end of over")
+    if b.get("marker") in ("innings_end", "match_end"):
+        tail.append(b.get("result") or "innings over")
+    s = b["score"]
+    return (
+        f"{b['seq']}|{b['label']}|bowler {b['bowler']['name']}, batter {b['batter']['name']}"
+        f"|{outcome(b)}"
+        f"|{b['battingTeam']} {s['runs']}/{s['wickets']}" + (f"|{'; '.join(tail)}" if tail else "")
+    )
+
+
+_NUM = re.compile(r"\d+(?:\.\d+)?")
+_WORDS = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen twenty"
+).split()
+_WORD_NUM = {w: str(i) for i, w in enumerate(_WORDS)} | {
+    "fifty": "50", "half-century": "50", "century": "100", "hundred": "100", "double": "2",
+    "triple": "3", "twice": "2", "thrice": "3",
+}  # fmt: skip
+_WORD_RE = re.compile(r"\b(" + "|".join(map(re.escape, _WORD_NUM)) + r")\b", re.I)
+
+
+def numbers(text: str) -> set[str]:
+    """Every number a text states, in digits or words ("three", "fifty", "century")."""
+    return set(_NUM.findall(text)) | {_WORD_NUM[m.lower()] for m in _WORD_RE.findall(text)}
+
+
+_ALL_PLAYERS = {p for t in TEAMS for p in t["players"]}
+
+
+_BAT_VERBS = (
+    "hits|hit|smashes|smash|scores|score|drives|pulls|cuts|flicks|sweeps|slogs|launches|"
+    "clears|lofts|nudges|works|pushes|steers|guides|glances|punches|edges|runs|races|takes|"
+    "picks|adds|blasts|hammers|whips|crashes|dabs|taps|defends|blocks|survives|departs|falls|"
+    "unleashes|rockets|clubs|thumps|smacks|muscles|carves|moves|reaches"
+)
+_BOWL_VERBS = "bowls|bowled|delivers|concedes|strikes|beats|dismisses|removes|sends|spears"
+
+
+def _acts(surname: str, verbs: str, low: str) -> bool:
+    """Does `surname` (optionally followed by one word) directly precede one of `verbs`?"""
+    return bool(re.search(rf"\b{re.escape(surname)}\b\W+(?:\w+\W+)?(?:{verbs})\b", low))
+
+
+def grounded(line: str, b: dict) -> bool:
+    """Numbers and player names in an AI line must come from this ball's data."""
+    if not numbers(line) <= numbers(ball_line(b)):
+        return False
+    involved = {p["name"] for p in (b["batter"], b["bowler"], b.get("nonStriker")) if p}
+    if b.get("wicket"):
+        involved.add(b["wicket"]["playerOut"]["name"])
+    low = line.lower()
+    # Surnames are distinctive; first names like "Harsh" or "Dev" are ordinary words.
+    for name in _ALL_PLAYERS - involved:
+        if re.search(rf"\b{re.escape(name.lower().split()[-1])}\b", low):
+            return False
+    # Roles: the bowler never "hits"/"scores"; the batter never "bowls"/"concedes".
+    bowler, batter = (b[k]["name"].lower().split()[-1] for k in ("bowler", "batter"))
+    if _acts(bowler, _BAT_VERBS, low) or _acts(batter, _BOWL_VERBS, low):
+        return False
+    # The team total must never read as a player's own score ("Mehta moves to 31").
+    total = str(b["score"]["runs"])
+    for p in (b["batter"], b["bowler"], b.get("nonStriker")):
+        for part in p["name"].lower().split() if p else ():
+            if re.search(rf"\b{re.escape(part)}\b\W+(?:\w+\W+){{0,2}}{total}\b", low):
+                return False
+    return 0 < len(line) <= MAX_LEN
+
+
+# ---------------------------------------------------------------- templates (labelled)
+_T = {
+    "SIX": (
+        "{bat} launches it for SIX!",
+        "Huge hit from {bat}, that's six.",
+        "{bat} clears the rope off {bowl}.",
+    ),
+    "FOUR": (
+        "{bat} finds the boundary. FOUR.",
+        "Cracking shot by {bat}, four runs.",
+        "{bat} times it beautifully for four.",
+    ),
+    "WICKET": (
+        "OUT! {out} departs, {kind}.",
+        "{bowl} strikes! {out} is gone, {kind}.",
+        "Wicket! {out} has to walk, {kind}.",
+    ),
+    "dot": ("Dot ball. {bowl} keeps {bat} quiet.", "{bat} defends, no run.", "Tight from {bowl}."),
+    "runs": (
+        "{bat} works it away for {runs}.",
+        "{runs} to {bat}.",
+        "{bat} takes {runs} off {bowl}.",
+    ),
+    "extra": ("{what} from {bowl}.", "{bowl} concedes {what}."),
+}
+
+
+def template(b: dict) -> str:
+    rnd = random.Random(b["seq"])  # noqa: S311 - varied but reproducible wording
+    ctx = {"bat": _surname(b["batter"]), "bowl": _surname(b["bowler"]), "runs": b["runs"]}
+    if b.get("wicket"):
+        key = "WICKET"
+        ctx |= {"out": _surname(b["wicket"]["playerOut"]), "kind": b["wicket"]["kind"]}
+    elif b.get("extras") and not b["runsBat"]:
+        key, ctx["what"] = "extra", outcome(b).split(",")[0].capitalize()
+    elif b["event"] in ("SIX", "FOUR"):
+        key = b["event"]
+    else:
+        key = "dot" if b["runs"] == 0 else "runs"
+    return rnd.choice(_T[key]).format(**ctx)
+
+
+# ---------------------------------------------------------------- LLM batch
+SYSTEM = (
+    "You are a sharp, warm TV cricket commentator. For EACH input line write exactly one "
+    "commentary sentence (max 18 words) about that delivery. The batter plays the shot and "
+    "scores the runs; the bowler bowls, concedes runs and takes wickets. Never say the bowler "
+    "hit or scored. The score on the line is the TEAM total, never a player's. Do not name "
+    "fielders or field positions. Describe the batter's shot for runs and boundaries, the "
+    "bowler for dots and wickets; mention the team score only at wickets, boundaries and over "
+    "ends. Use ONLY facts on that line: "
+    "never invent statistics, milestones, records, field positions with numbers, or any name "
+    "or number not on that line. Prefer surnames. Vary the wording. Output one line per input "
+    "line, formatted `<seq>|<sentence>`, nothing else."
+)
+
+
+def parse_batch(text: str, balls: dict[int, dict]) -> dict[int, str]:
+    out = {}
+    for raw in text.splitlines():
+        seq_s, sep, sentence = raw.strip().strip("`").partition("|")
+        if not sep or not seq_s.strip().isdigit():
+            continue
+        seq = int(seq_s)
+        sentence = " ".join(sentence.split()).strip(" |")
+        if seq in balls and grounded(sentence, balls[seq]):
+            out[seq] = sentence
+    return out
+
+
+class CommentaryService:
+    def __init__(self, llm: LLM, simulator) -> None:
+        self.llm, self.sim = llm, simulator
+        self.cache: dict[int, tuple[tuple, str, str]] = {}  # seq -> (fingerprint, text, model)
+        self.stats = {"ai": 0, "template": 0, "batches": 0, "rejected_lines": 0}
+        self._task: asyncio.Task | None = None
+        self._backoff_until = 0.0
+
+    # Called inside the delivery transaction: in-memory only, never blocks.
+    def annotate(self, b: dict) -> tuple[str, str, str | None]:
+        hit = self.cache.pop(b["seq"], None)
+        if hit and hit[0] == fingerprint(b):
+            self.stats["ai"] += 1
+            return hit[1], "ai", hit[2]
+        if hit:  # the future diverged (e.g. an admin-forced ball): drop stale lines
+            self.cache = {s: v for s, v in self.cache.items() if s < b["seq"]}
+        self.stats["template"] += 1
+        return template(b), "template", None
+
+    async def plan_once(self) -> int:
+        """Fill the look-ahead window. Returns the number of AI lines cached."""
+        snap = getattr(self.sim, "snapshot", None)
+        if snap is None or not self.llm.enabled("commentary"):
+            return 0
+        state, last = snap
+        for s in [s for s in self.cache if s <= last]:
+            del self.cache[s]
+        ahead = 0
+        while (last + ahead + 1) in self.cache:
+            ahead += 1
+        if ahead >= LOW_WATER:
+            return 0
+        future = project(self.sim.match_id, state, last, last + ahead + BATCH)
+        todo = {b["seq"]: b for b in future if b["seq"] not in self.cache}
+        reply = await self.llm.complete(
+            "commentary",
+            SYSTEM,
+            "\n".join(ball_line(b) for b in todo.values()),
+            max_tokens=4500,
+            budget=30,
+        )
+        lines = parse_batch(reply.text, todo)
+        self.stats["batches"] += 1
+        self.stats["rejected_lines"] += len(todo) - len(lines)
+        for seq, text in lines.items():
+            self.cache[seq] = (fingerprint(todo[seq]), text, reply.model)
+        return len(lines)
+
+    async def run(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(2.0)
+            if not self.sim.is_leader or loop.time() < self._backoff_until:
+                continue
+            try:
+                await self.plan_once()
+            except AIUnavailable as exc:
+                log.warning("commentary batch unavailable (%s); templates meanwhile", exc)
+                self._backoff_until = loop.time() + 20
+            except Exception:
+                log.exception("commentary planner error")
+                self._backoff_until = loop.time() + 20
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self.run(), name="commentary")
+
+    async def stop(self) -> None:
+        if self._task:
+            self._task.cancel()

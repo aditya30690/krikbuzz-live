@@ -26,9 +26,10 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.commentary import template
 from app.cricket.engine import GameState, new_game, play_delivery
 from app.cricket.views import ball_json
-from app.models import Ball, Game, MatchState
+from app.models import Ball, Commentary, Game, MatchState
 from app.services.predictions import settle_over
 
 log = logging.getLogger("krikbuzz.simulator")
@@ -59,6 +60,8 @@ class Simulator:
         # Development only: when this returns True the loop makes no DB calls at all,
         # letting serverless Postgres suspend while nobody is watching.
         self.should_pause: Callable[[], bool] | None = None
+        self.annotate: Callable[[dict], tuple[str, str, str | None]] | None = None
+        self.snapshot: tuple[dict, int] | None = None
 
     # ------------------------------------------------------------------ setup
     async def ensure_match(self) -> None:
@@ -162,13 +165,28 @@ class Simulator:
                         .where(Game.match_id == self.match_id, Game.game_no == st.game_no)
                         .values(result=result, ended_at=func.now())
                     )
+                msg = ball_json(self.match_id, ball)
+                if result is not None:
+                    msg["result"] = result
+                # Commentary for EVERY ball, stored atomically with it. annotate() is an
+                # in-memory lookup of pre-generated AI lines (or a labelled template):
+                # it never waits on the network, so the live score is never delayed.
+                text_, source, model = (
+                    self.annotate(msg) if self.annotate else (template(msg), "template", None)
+                )
+                db.add(
+                    Commentary(
+                        match_id=self.match_id, seq=seq, text=text_, source=source, model=model
+                    )
+                )
+                msg["commentary"] = {"text": text_, "source": source}
                 row.last_seq = seq
                 row.game_no = st.game_no
-                row.state = st.to_json()
+                state_json = st.to_json()
+                row.state = state_json
                 row.updated_at = func.now()
-            msg = ball_json(self.match_id, ball, ts_ms=int(time.time() * 1000))
-            if result is not None:
-                msg["result"] = result
+            msg["ts"] = int(time.time() * 1000)  # committed: the ball is now official
+            self.snapshot = (state_json, seq)  # look-ahead input for the commentary planner
             if settled is not None:
                 msg["overSummary"] = settled
         for fn in self.listeners:

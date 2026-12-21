@@ -11,8 +11,8 @@
 | 3 Simulator/Scoring | Done | 12-21 |
 | 4 WS/Replay/Redis | Done | 12-21 |
 | 5 Predictions/Leaderboard/Chat | Done | 12-21 |
-| 6 AI | Next | |
-| 7 Cinematic frontend | — | |
+| 6 AI | Done | 12-21 |
+| 7 Cinematic frontend | Next | |
 | 8 Bonus (push, PWA, voice) | — | |
 | 9 Testing/Audit | — | |
 | 10 Deploy/Docs/Submit | — | |
@@ -64,7 +64,12 @@
 - Alembic head `0003` (predictions, chat_messages). Services: `app/services/predictions.py` (window, settle, leaderboard), `ratelimit.py`, `moderation.py` (layer 1). Settlement runs inside `Simulator.bowl`; ball msgs carry `overSummary`; main publishes `{"type":"leaderboard"}` after each over.
 - Redis channel `krikbuzz:<schema>:events`, limiter keys `krikbuzz:<schema>:rl:*` (tests isolated).
 
+## Phase 6 facts
+- Alembic head `0004` (commentary, innings_summaries). Code in `app/ai/` (llm, commentary, facts, ask, summary), `app/routes/ai.py`, AI layer in `services/moderation.py`. Simulator: `annotate` hook inside the ball transaction, `snapshot` after commit, `ts` stamped after commit.
+- Groq: 100 RPD + 8K TPM per model (headers). Commentary BATCH 90 → ~384 calls/day; Groq covers ~190, Gemini the rest, else labelled templates. Tests blank the AI keys.
+
 ## Verified
+- Phase 6: 447 passed (14 AI tests). Live, real keys, ~10 requests: commentary 71/90 grounded in 2.7 s, Ask via AI verified, moderation flagged a threat in 0.2 s, summary rewritten with numbers intact, real server stored AI lines on live balls.
 - Phase 1: health contract, builds, lint.
 - Phase 5: 433 passed (tests ran against real Redis Cloud for bus + limiter).
 - Phase 4 part 2: Redis Cloud free (Singapore, no TLS; HMAC-signed bus). 2 instances, 64 clients, 60 s, 12 reconnects: 1,515 live deliveries, p50 44 ms, max 68 ms, PASS. Hard-kill leader failover: 6.6 s (lease 5 s, poll 1 s); during it fans saw no gaps (max 331 ms latency).
@@ -76,6 +81,7 @@
 1. Storage: ~35k balls/day (~1.4M rows by 31 Jan); check against Neon free storage before deploy, plan retention if needed.
 2. CONFIRMED: Neon free = 100 CU-h/month; 24/7 simulator needs ~186. Production DB must be elsewhere (self-hosted Postgres on the always-on VM, or another always-on free Postgres). Decide before deploy.
 3. GitHub remote not yet confirmed (user to create repo and push).
+4. Gemini free daily limit unpublished for this account; if both providers are exhausted, commentary falls back to labelled templates (by design).
 
 ## Next step
-Phase 6: AI provider layer (Groq primary, Gemini fallback, timeouts/retry/circuit breaker), batched async commentary for EVERY ball (labelled template fallback), AI moderation layer, grounded Ask the Match over a verified facts object, G2 innings summary. Needs GROQ_API_KEY / GEMINI_API_KEY in backend/.env.
+Phase 7: cinematic frontend per the reference-video notes (score, ball feed with commentary, predictions, leaderboard, chat, Ask, summaries).

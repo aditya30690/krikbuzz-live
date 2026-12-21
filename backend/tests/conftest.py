@@ -19,6 +19,8 @@ os.environ["ADMIN_EMAIL"] = "admin@krikbuzz.test"
 os.environ["ADMIN_PASSWORD"] = "admin-test-password-123"
 os.environ["APP_ENV"] = "test"
 os.environ["SIMULATOR_ENABLED"] = "false"  # tests drive the simulator explicitly
+os.environ["GROQ_API_KEY"] = ""  # tests never call real AI providers
+os.environ["GEMINI_API_KEY"] = ""
 
 from app.config import get_settings  # noqa: E402
 
