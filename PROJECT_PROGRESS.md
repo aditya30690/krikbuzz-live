@@ -9,8 +9,8 @@
 | 1 Foundation | Done | 12-21 |
 | 2 DB/Auth/Security | Done | 12-21 |
 | 3 Simulator/Scoring | Done | 12-21 |
-| 4 WS/Replay/Redis | In progress: 2-instance Redis test pending | 12-21 |
-| 5 Predictions/Leaderboard/Chat | — | |
+| 4 WS/Replay/Redis | Done | 12-21 |
+| 5 Predictions/Leaderboard/Chat | Next | |
 | 6 AI | — | |
 | 7 Cinematic frontend | — | |
 | 8 Bonus (push, PWA, voice) | — | |
@@ -62,6 +62,7 @@
 
 ## Verified
 - Phase 1: health contract, builds, lint.
+- Phase 4 part 2: Redis Cloud free (Singapore, no TLS; HMAC-signed bus). 2 instances, 64 clients, 60 s, 12 reconnects: 1,515 live deliveries, p50 44 ms, max 68 ms, PASS. Hard-kill leader failover: 6.6 s (lease 5 s, poll 1 s); during it fans saw no gaps (max 331 ms latency).
 - Phase 4: 388 passed (12 WS: replay, live <=1 s, handoff race with 12 clients, lost message refill, watchdog, bad params; bus HMAC; hub ordering; idle pause). Load test 1 instance: 60 clients, 45 s, 10 reconnects, 925 live deliveries, p50 10 ms, max 29 ms, PASS.
 - Phase 3: 375 passed (engine rules + 300-game invariants, seq persistence across restart and loops, concurrent bowlers, lease fencing/failover, cadence <= 3 s measured, REST contract, admin simulate, DB constraints). Live: ~2.5 s gaps, max 2.8 s from the laptop (Neon latency jitter; production runs next to the DB).
 - Phase 2: `pytest` 38 passed (twice) against Neon: signup/login contract shapes, validation 422, case-insensitive email, 409 duplicate, 5 concurrent signups → exactly one 201, role injection ignored, bad/expired/forged/alg-none tokens 401, deleted user 401, fan 403 / admin 200, DB role overrides token, admin seed idempotent under concurrency, Argon2id persisted, 4 DB CHECK constraints. Live smoke test via Vite proxy OK. `ruff`: clean.
@@ -72,4 +73,4 @@
 3. GitHub remote not yet confirmed (user to create repo and push).
 
 ## Next step
-Finish Phase 4: user creates Redis Cloud free DB (Singapore) and sets REDIS_URL; run two instances (8001/8002) + load test across both. Then Phase 5.
+Phase 5: predictions (lock before over starts, one per fan per over, 10/3/0), live leaderboard, persistent chat with 5 msgs/10 s Redis rate limit (moderation 422 hook for Phase 6).

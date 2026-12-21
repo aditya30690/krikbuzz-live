@@ -2,7 +2,7 @@
 
 AI-powered real-time cricket match centre: an always-live simulated match, ball-by-ball WebSocket feed with gap-free replay, over predictions with a live leaderboard, moderated fan chat, grounded AI commentary and Q&A, all wrapped in a cinematic scroll-driven 3D landing.
 
-> Status: **Phase 4 (real-time WebSockets + Redis fan-out)** in progress: single-instance verified; two-instance Redis run pending. See the feature table below; nothing is marked done until it is tested.
+> Status: **Phase 4 (real-time WebSockets + Redis fan-out)** complete. See the feature table below; nothing is marked done until it is tested.
 
 ## Stack
 | Layer | Tech |
@@ -63,7 +63,7 @@ Full contract and formats: [ARCHITECTURE.md](ARCHITECTURE.md).
 | M5 | Fan chat, rate limit, moderation | Planned (Phase 5/6) |
 | M6 | AI commentary, Ask the Match | Planned (Phase 6) |
 | M7 | Responsive, accessible UI | Planned (Phase 7) |
-| G1 | Redis scaling across 2 instances | Implemented; 2-instance load test pending Redis credentials |
+| G1 | Redis scaling across 2 instances | Done: 64 clients split over 2 instances via Redis Cloud, 1,515 live deliveries, max 68 ms, 0 gaps/dups across 12 reconnects; leader crash failover measured 6.6 s |
 | G2 | AI innings summary | Planned (Phase 6) |
 | B | Push notifications, PWA, voice Ask | Planned (Phase 8) |
 

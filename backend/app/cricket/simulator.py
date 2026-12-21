@@ -32,7 +32,7 @@ from app.models import Ball, Game, MatchState
 
 log = logging.getLogger("krikbuzz.simulator")
 
-LEASE_SECONDS = 8
+LEASE_SECONDS = 5  # 2 x ball interval: survives one slow tick, bounds crash failover to ~6 s
 Listener = Callable[[dict], Awaitable[None]]
 
 
@@ -176,7 +176,7 @@ class Simulator:
                 continue
             try:
                 if not self.is_leader and not await self.try_acquire():
-                    await asyncio.sleep(2.0)  # standby: retry; takeover within lease + 2 s
+                    await asyncio.sleep(1.0)  # standby: retry; takeover within lease + 1 s
                     next_t = loop.time()
                     continue
                 if await self.bowl(as_leader=True) is None:

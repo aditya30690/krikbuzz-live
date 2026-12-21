@@ -15,10 +15,10 @@ Exactly one instance (the holder of a lease in `match_state`) runs the simulator
 | UI, `/api` and `/ws` on one origin | No CORS or cross-site cookie issues; graders test one URL |
 | Postgres is the source of truth; Redis only carries notifications | A lost Redis message never loses data: clients refill gaps from Postgres by `seq` |
 | `seq` allocated under a row lock on `match_state`, plus `UNIQUE(match_id, seq)` | Strictly increasing, no duplicates even if two simulators ever ran |
-| Simulator leader via a lease (`leader`, `lease_until`) in the locked `match_state` row, using the DB clock | Bounded failover (<= 8 s + 2 s poll) even if a leader dies without closing its connection; every tick re-checks the lease under the row lock (fencing), so a stalled old leader cannot bowl; clean shutdown hands over at once |
+| Simulator leader via a lease (`leader`, `lease_until`) in the locked `match_state` row, using the DB clock | Bounded failover (lease 5 s + 1 s poll; measured 6.6 s after a hard kill) even if a leader dies without closing its connection; every tick re-checks the lease under the row lock (fencing), so a stalled old leader cannot bowl; clean shutdown hands over at once |
 | WebSocket: subscribe to live first, then replay from DB, then drain buffer skipping `seq <= last sent` | Race-free replay-to-live handoff with no gaps or duplicates |
 | Hub per instance: dedupe by seq, refill gaps from Postgres, stall watchdog (interval + 0.75 s) | Lost Redis messages, out-of-order publishes and Redis outages degrade to DB catch-up instead of missing balls |
-| Bus messages HMAC-signed (key derived from JWT_SECRET) | Free Redis tiers may lack TLS; a leaked Redis password still cannot inject fake balls or chat |
+| Bus messages HMAC-signed (key derived from JWT_SECRET) | Redis Cloud free has no TLS (verified: `rediss://` refused), so the Redis password travels in plaintext; a leaked Redis password still cannot inject fake balls or chat |
 | One serialised string per event shared by all sockets; bounded per-client queue (512) | O(1) JSON work per ball; a stuck client is disconnected (1013) and replays via `since`, never blocking others |
 | AI work is asynchronous and never blocks the ball feed | Balls go out immediately; commentary follows as a separate message |
 | AI answers built only from a structured facts object computed by SQL | Grounding; deterministic fallbacks are labelled as such |
@@ -59,7 +59,7 @@ Authenticated routes use `Authorization: Bearer <token>`. Errors are `{"detail":
 | Service | Free limit | Our need until 31 Jan 2027 | Verdict |
 |---|---|---|---|
 | Neon Postgres | 100 CU-hours/month, 1 GB storage, 5 GB egress/month | 24/7 writes keep the 0.25 CU minimum awake: ~186 CU-h/month. Storage ~190 B/ball × ~1.4M ≈ 270 MB (+ commentary later) | **Compute exceeds free tier** for production; fine for development with idle pause |
-| Redis Cloud Essentials free | 30 MB, ~30 connections, ~100 ops/s, ~5 GB/month bandwidth (third-party figures, verify in console) | ~35k publishes/day × ~0.8 KB × (1 publish + 2 subscribers) ≈ 2.5 GB/month; 2 instances × ~3 connections | Fits |
+| Redis Cloud Essentials free (Singapore, Redis 8.8, no TLS) | 30 MB, ~30 connections, ~100 ops/s, ~5 GB/month bandwidth (third-party figures, verify in console) | ~35k publishes/day × ~0.8 KB × (1 publish + 2 subscribers) ≈ 2.5 GB/month; 2 instances × ~3 connections | Fits |
 | Upstash Redis free | 500K commands/month | ~1.05M publishes/month | Does not fit |
 
 ## Trade-offs
