@@ -1,0 +1,49 @@
+# Production stack (runs on the server, not on the dev laptop).
+# Default: managed Postgres/Redis via DATABASE_URL / REDIS_URL in ../.env.
+# Fallback: `docker compose --profile selfhost up -d` adds local Postgres + Redis containers.
+name: krikbuzz
+
+x-api: &api
+  build: ../backend
+  env_file: ../.env
+  environment:
+    APP_ENV: production
+  restart: unless-stopped
+  mem_limit: 256m
+
+services:
+  api1:
+    <<: *api
+    environment: { APP_ENV: production, INSTANCE_ID: api-1 }
+  api2:
+    <<: *api
+    environment: { APP_ENV: production, INSTANCE_ID: api-2 }
+
+  web:
+    build: { context: .., dockerfile: deploy/web.Dockerfile }
+    env_file: ../.env
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: [caddy_data:/data, caddy_config:/config]
+    depends_on: [api1, api2]
+    restart: unless-stopped
+
+  postgres:
+    profiles: [selfhost]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: krikbuzz
+      POSTGRES_USER: krikbuzz
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes: [pg_data:/var/lib/postgresql/data]
+    restart: unless-stopped
+
+  redis:
+    profiles: [selfhost]
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb"]
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_data:

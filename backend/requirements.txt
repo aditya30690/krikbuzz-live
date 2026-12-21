@@ -1,0 +1,4 @@
+# Runtime dependencies (pinned minimum versions; later phases add DB/Redis/auth libs)
+fastapi>=0.115
+uvicorn[standard]>=0.32
+pydantic-settings>=2.6

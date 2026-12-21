@@ -1,0 +1,54 @@
+"""Application settings, read from environment variables (or backend/.env in development).
+
+There are no hard-coded secrets. In production a missing or weak JWT_SECRET stops startup;
+in development a random per-process secret is generated.
+"""
+
+import secrets
+from functools import lru_cache
+
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_env: str = "development"
+    instance_id: str = "api-local"
+
+    # Persistence and messaging (used from Phase 2 / Phase 4)
+    database_url: str = ""
+    redis_url: str = ""
+
+    # Auth (used from Phase 2)
+    jwt_secret: str = ""
+    jwt_ttl_minutes: int = 1440
+    admin_email: str = ""
+    admin_password: str = ""
+
+    # Comma-separated list; empty means same-origin only
+    cors_origins: str = ""
+
+    # AI providers (used from Phase 6)
+    groq_api_key: str = ""
+    gemini_api_key: str = ""
+
+    @model_validator(mode="after")
+    def _production_guard(self) -> "Settings":
+        if len(self.jwt_secret) >= 32:
+            return self
+        if self.app_env == "production":
+            raise ValueError("JWT_SECRET must be set to a strong value (>=32 chars) in production")
+        # Development only: random per-process secret (tokens die on restart, never leaks)
+        self.jwt_secret = secrets.token_urlsafe(48)
+        return self
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
