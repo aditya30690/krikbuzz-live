@@ -15,3 +15,7 @@
 h1 { font-size: clamp(2.5rem, 9vw, 7rem); font-weight: 800; letter-spacing: -0.02em; text-transform: uppercase; }
 [data-state='ok'] { color: #1f7a3a; }
 [data-state='down'] { color: #b3262e; }
+.balls { list-style: none; padding: 0; display: grid; gap: 0.25rem; font: 0.9rem/1.4 ui-monospace, monospace; }
+.balls span { opacity: 0.6; }
+.balls [data-event='WICKET'] b { color: #b3262e; }
+.balls [data-event='SIX'] b, .balls [data-event='FOUR'] b { color: #1f7a3a; }

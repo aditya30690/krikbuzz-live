@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     # for database latency (ticks are fixed-rate, so latency never accumulates).
     simulator_enabled: bool = True
     ball_interval_seconds: float = Field(default=2.5, gt=0, le=3.0)
+    # Development only: pause the simulator (and all its DB traffic) when no WebSocket viewer
+    # has been connected for this many seconds, so serverless Postgres can suspend. 0 = never.
+    simulator_idle_pause_seconds: int = 0
+
+    # Realtime fan-out
+    ws_queue_max: int = 512  # per-client buffer; a client this far behind is disconnected
 
     # Auth
     jwt_secret: str = ""

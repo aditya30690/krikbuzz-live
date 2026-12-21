@@ -1,5 +1,7 @@
 """Krikbuzz Live API entry point."""
 
+import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 
@@ -11,7 +13,9 @@ from sqlalchemy.exc import DBAPIError, InterfaceError
 from app.config import get_settings
 from app.cricket.simulator import Simulator
 from app.db import make_engine, make_sessionmaker
-from app.routes import auth, matches
+from app.realtime.bus import LocalBus, RedisBus
+from app.realtime.hub import Hub, dumps
+from app.routes import auth, matches, ws
 from app.seed import ensure_admin
 
 log = logging.getLogger("krikbuzz")
@@ -22,11 +26,27 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     app.state.sessionmaker = None
     app.state.simulators = {}
+    app.state.hub = None
     engine = None
+    bus = bus_task = None
     if settings.database_url:
         engine = make_engine(settings)
         app.state.sessionmaker = make_sessionmaker(engine)
         await ensure_admin(app.state.sessionmaker, settings)
+
+        # Realtime: Redis Pub/Sub across instances, or in-process for a single instance.
+        hub = Hub(
+            app.state.sessionmaker,
+            queue_max=settings.ws_queue_max,
+            stall_after=settings.ball_interval_seconds + 0.75,
+        )
+        bus = (
+            RedisBus(settings.redis_url, settings.jwt_secret) if settings.redis_url else LocalBus()
+        )
+        app.state.hub, app.state.bus = hub, bus
+        bus_task = asyncio.create_task(bus.run(hub.handle, hub.catch_up_all), name="bus")
+        hub.start()
+
         sim = Simulator(
             app.state.sessionmaker,
             "demo",
@@ -34,6 +54,14 @@ async def lifespan(app: FastAPI):
             instance_id=settings.instance_id,
         )
         await sim.ensure_match()
+
+        async def publish(msg: dict) -> None:
+            await bus.publish(dumps(msg))
+
+        sim.listeners.append(publish)
+        if settings.simulator_idle_pause_seconds > 0:
+            limit = settings.simulator_idle_pause_seconds
+            sim.should_pause = lambda: hub.idle_for() > limit
         app.state.simulators["demo"] = sim
         if settings.simulator_enabled:
             sim.start()
@@ -43,6 +71,14 @@ async def lifespan(app: FastAPI):
     yield
     for sim in app.state.simulators.values():
         await sim.stop()
+    if app.state.hub is not None:
+        await app.state.hub.stop()
+    if bus_task is not None:
+        bus_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await bus_task
+    if bus is not None:
+        await bus.close()
     if engine is not None:
         await engine.dispose()
 
@@ -81,6 +117,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(matches.router)
+    app.include_router(ws.router)
     return app
 
 

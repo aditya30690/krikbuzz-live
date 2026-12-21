@@ -9,7 +9,7 @@
 | 1 Foundation | Done | 12-21 |
 | 2 DB/Auth/Security | Done | 12-21 |
 | 3 Simulator/Scoring | Done | 12-21 |
-| 4 WS/Replay/Redis | Next | |
+| 4 WS/Replay/Redis | In progress: 2-instance Redis test pending | 12-21 |
 | 5 Predictions/Leaderboard/Chat | — | |
 | 6 AI | — | |
 | 7 Cinematic frontend | — | |
@@ -54,15 +54,22 @@
 - Simulator listeners (`sim.listeners`) are the hook for the Phase 4 Redis/WS fan-out. `/simulate` bowls from any instance via the same locked transaction.
 - Dev server runs WITHOUT --reload (Windows orphan workers); restart after code/.env changes by stopping the uvicorn process tree. While it runs, it is the simulator leader writing to Neon every 2.5 s.
 
+## Phase 4 facts
+- `app/realtime/bus.py` (LocalBus / RedisBus, HMAC-signed, channel `krikbuzz:events`), `hub.py` (dedupe, DB refill, watchdog), `routes/ws.py` (handoff), `frontend/src/lib/liveFeed.ts` (reconnect/backoff, seq dedupe, REST gap fill).
+- Dev `.env`: SIMULATOR_IDLE_PAUSE_SECONDS=300 (prod must be 0). Stop backends when idle; Neon suspends after ~5 min without queries.
+- Windows: venv python.exe is a launcher with a child process; stop both (filter by command line `Krikbuzz-Live\backend\.venv*uvicorn`).
+- Load test: `backend/scripts/loadtest.py`.
+
 ## Verified
 - Phase 1: health contract, builds, lint.
+- Phase 4: 388 passed (12 WS: replay, live <=1 s, handoff race with 12 clients, lost message refill, watchdog, bad params; bus HMAC; hub ordering; idle pause). Load test 1 instance: 60 clients, 45 s, 10 reconnects, 925 live deliveries, p50 10 ms, max 29 ms, PASS.
 - Phase 3: 375 passed (engine rules + 300-game invariants, seq persistence across restart and loops, concurrent bowlers, lease fencing/failover, cadence <= 3 s measured, REST contract, admin simulate, DB constraints). Live: ~2.5 s gaps, max 2.8 s from the laptop (Neon latency jitter; production runs next to the DB).
 - Phase 2: `pytest` 38 passed (twice) against Neon: signup/login contract shapes, validation 422, case-insensitive email, 409 duplicate, 5 concurrent signups → exactly one 201, role injection ignored, bad/expired/forged/alg-none tokens 401, deleted user 401, fan 403 / admin 200, DB role overrides token, admin seed idempotent under concurrency, Argon2id persisted, 4 DB CHECK constraints. Live smoke test via Vite proxy OK. `ruff`: clean.
 
 ## Risks / blockers
 1. Storage: ~35k balls/day (~1.4M rows by 31 Jan); check against Neon free storage before deploy, plan retention if needed.
-2. Neon free tier compute-hour cap vs. a simulator writing every 3 s, 24/7: likely exceeds the free monthly hours. Verify the limit before Phase 4 deploy; alternatives: Supabase free (session pooler), or a self-hosted Postgres on the VM.
+2. CONFIRMED: Neon free = 100 CU-h/month; 24/7 simulator needs ~186. Production DB must be elsewhere (self-hosted Postgres on the always-on VM, or another always-on free Postgres). Decide before deploy.
 3. GitHub remote not yet confirmed (user to create repo and push).
 
 ## Next step
-Phase 4: /ws?matchId&since with race-free replay-to-live, Redis Pub/Sub fan-out across 2 instances, gap refill from DB on lost Redis events, 50+ client load test (every ball to every client within 1 s).
+Finish Phase 4: user creates Redis Cloud free DB (Singapore) and sets REDIS_URL; run two instances (8001/8002) + load test across both. Then Phase 5.

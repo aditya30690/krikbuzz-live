@@ -55,6 +55,9 @@ class Simulator:
         self.listeners: list[Listener] = []
         self.is_leader = False
         self._task: asyncio.Task | None = None
+        # Development only: when this returns True the loop makes no DB calls at all,
+        # letting serverless Postgres suspend while nobody is watching.
+        self.should_pause: Callable[[], bool] | None = None
 
     # ------------------------------------------------------------------ setup
     async def ensure_match(self) -> None:
@@ -167,6 +170,10 @@ class Simulator:
         loop = asyncio.get_running_loop()
         next_t = loop.time()
         while True:
+            if self.should_pause is not None and self.should_pause():
+                await asyncio.sleep(1.0)
+                next_t = loop.time()
+                continue
             try:
                 if not self.is_leader and not await self.try_acquire():
                     await asyncio.sleep(2.0)  # standby: retry; takeover within lease + 2 s

@@ -246,3 +246,14 @@ async def test_ball_check_constraints(app, bad):
                 )
             )
         await db.rollback()  # nothing is left behind
+
+
+async def test_idle_pause_stops_all_bowling(app):
+    """Dev-only idle pause: no deliveries (and no DB calls) while nobody is watching."""
+    sim = sim_for(app)
+    sim.should_pause = lambda: True
+    before = await last_seq(app)
+    sim.start()
+    await asyncio.sleep(3.5)
+    await sim.stop()
+    assert await last_seq(app) == before and not sim.is_leader
