@@ -1,6 +1,6 @@
 """POST /api/auth/signup, POST /api/auth/login, GET /api/auth/me."""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -42,7 +42,15 @@ async def signup(body: SignupIn, db: DB) -> dict:
 
 
 @router.post("/login")
-async def login(body: LoginIn, db: DB) -> dict:
+async def login(body: LoginIn, request: Request, db: DB) -> dict:
+    # Brute-force guard per account, shared across instances (Redis when configured).
+    wait = await request.app.state.limiter.hit(f"login:{body.email}", 10, 300)
+    if wait is not None:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts; try again later",
+            headers={"Retry-After": str(max(1, round(wait)))},
+        )
     user = await db.scalar(select(User).where(User.email == body.email))
     if not await verify_password(user.password_hash if user else None, body.password):
         # Same message for unknown email and wrong password (no account enumeration).

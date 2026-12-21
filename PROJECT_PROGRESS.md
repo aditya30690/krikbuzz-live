@@ -10,8 +10,8 @@
 | 2 DB/Auth/Security | Done | 12-21 |
 | 3 Simulator/Scoring | Done | 12-21 |
 | 4 WS/Replay/Redis | Done | 12-21 |
-| 5 Predictions/Leaderboard/Chat | Next | |
-| 6 AI | — | |
+| 5 Predictions/Leaderboard/Chat | Done | 12-21 |
+| 6 AI | Next | |
 | 7 Cinematic frontend | — | |
 | 8 Bonus (push, PWA, voice) | — | |
 | 9 Testing/Audit | — | |
@@ -60,8 +60,13 @@
 - Windows: venv python.exe is a launcher with a child process; stop both (filter by command line `Krikbuzz-Live\backend\.venv*uvicorn`).
 - Load test: `backend/scripts/loadtest.py`.
 
+## Phase 5 facts
+- Alembic head `0003` (predictions, chat_messages). Services: `app/services/predictions.py` (window, settle, leaderboard), `ratelimit.py`, `moderation.py` (layer 1). Settlement runs inside `Simulator.bowl`; ball msgs carry `overSummary`; main publishes `{"type":"leaderboard"}` after each over.
+- Redis channel `krikbuzz:<schema>:events`, limiter keys `krikbuzz:<schema>:rl:*` (tests isolated).
+
 ## Verified
 - Phase 1: health contract, builds, lint.
+- Phase 5: 433 passed (tests ran against real Redis Cloud for bus + limiter).
 - Phase 4 part 2: Redis Cloud free (Singapore, no TLS; HMAC-signed bus). 2 instances, 64 clients, 60 s, 12 reconnects: 1,515 live deliveries, p50 44 ms, max 68 ms, PASS. Hard-kill leader failover: 6.6 s (lease 5 s, poll 1 s); during it fans saw no gaps (max 331 ms latency).
 - Phase 4: 388 passed (12 WS: replay, live <=1 s, handoff race with 12 clients, lost message refill, watchdog, bad params; bus HMAC; hub ordering; idle pause). Load test 1 instance: 60 clients, 45 s, 10 reconnects, 925 live deliveries, p50 10 ms, max 29 ms, PASS.
 - Phase 3: 375 passed (engine rules + 300-game invariants, seq persistence across restart and loops, concurrent bowlers, lease fencing/failover, cadence <= 3 s measured, REST contract, admin simulate, DB constraints). Live: ~2.5 s gaps, max 2.8 s from the laptop (Neon latency jitter; production runs next to the DB).
@@ -73,4 +78,4 @@
 3. GitHub remote not yet confirmed (user to create repo and push).
 
 ## Next step
-Phase 5: predictions (lock before over starts, one per fan per over, 10/3/0), live leaderboard, persistent chat with 5 msgs/10 s Redis rate limit (moderation 422 hook for Phase 6).
+Phase 6: AI provider layer (Groq primary, Gemini fallback, timeouts/retry/circuit breaker), batched async commentary for EVERY ball (labelled template fallback), AI moderation layer, grounded Ask the Match over a verified facts object, G2 innings summary. Needs GROQ_API_KEY / GEMINI_API_KEY in backend/.env.

@@ -9,6 +9,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Identity,
     Integer,
     SmallInteger,
     String,
@@ -94,4 +95,31 @@ class Ball(Base):
     score_wkts: Mapped[int] = mapped_column(SmallInteger)
     score_legal: Mapped[int] = mapped_column(SmallInteger)
     marker: Mapped[str | None] = mapped_column(String(12))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Prediction(Base):
+    __tablename__ = "predictions"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"))
+    game_no: Mapped[int] = mapped_column(Integer)
+    innings: Mapped[int] = mapped_column(SmallInteger)
+    over: Mapped[int] = mapped_column(SmallInteger)
+    bucket: Mapped[str] = mapped_column(String(5))
+    status: Mapped[str] = mapped_column(String(8), server_default="pending")
+    points: Mapped[int | None] = mapped_column(SmallInteger)
+    over_runs: Mapped[int | None] = mapped_column(SmallInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    match_id: Mapped[str] = mapped_column(ForeignKey("matches.id"))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    text: Mapped[str] = mapped_column(String(280))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

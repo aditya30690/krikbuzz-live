@@ -20,6 +20,10 @@ Exactly one instance (the holder of a lease in `match_state`) runs the simulator
 | Hub per instance: dedupe by seq, refill gaps from Postgres, stall watchdog (interval + 0.75 s) | Lost Redis messages, out-of-order publishes and Redis outages degrade to DB catch-up instead of missing balls |
 | Bus messages HMAC-signed (key derived from JWT_SECRET) | Redis Cloud free has no TLS (verified: `rediss://` refused), so the Redis password travels in plaintext; a leaked Redis password still cannot inject fake balls or chat |
 | One serialised string per event shared by all sockets; bounded per-client queue (512) | O(1) JSON work per ball; a stuck client is disconnected (1013) and replays via `since`, never blocking others |
+| Prediction window checked under `FOR SHARE` on `match_state`; deliveries take `FOR UPDATE` | A prediction can never be stored after its over's first ball commits |
+| Settlement in the same transaction as the ball that ends the over | Every accepted prediction is settled exactly once; no settlement job to fail |
+| Rate limits: atomic Redis Lua sliding window on the Redis clock | Correct across instances without clock skew; one command per attempt |
+| Moderation layer 1 is deterministic (normalised word/threat filter) | Instant and always available; the AI layer (Phase 6) adds context, this remains the fallback |
 | AI work is asynchronous and never blocks the ball feed | Balls go out immediately; commentary follows as a separate message |
 | AI answers built only from a structured facts object computed by SQL | Grounding; deterministic fallbacks are labelled as such |
 
@@ -32,8 +36,8 @@ Exactly one instance (the holder of a lease in `match_state`) runs the simulator
 | `games` | PK `(match_id, game_no)`; batting_first, started/ended, result. Each loop of `demo` is a new game |
 | `balls` | PK `(match_id, seq)`, FK to games; innings, over (0-based, 0-19), ball (1-6), legal, batter/non-striker/bowler (roster indexes), runs_bat, extra_type/runs, boundary, wicket, free_hit, score after, marker. 11 CHECK constraints encode cricket rules (e.g. a wide is never legal, only run-outs on free hits) |
 | `commentary` | PK `(match_id, seq)`; text, source (`llm` / `template`) |
-| `predictions` | UNIQUE `(user_id, match_id, game_no, innings, over)`; bucket CHECK in (`0-5`,`6-10`,`11+`); points |
-| `chat_messages` | match_id, user_id, text, created_at |
+| `predictions` | UNIQUE `(user_id, match_id, game_no, innings, over)`; CHECKs on bucket, over range, status (`pending`/`settled`/`void`), points in (0,3,10), settled ⇔ points set |
+| `chat_messages` | identity PK, match, user, text 1-280 chars (CHECK) |
 | `innings_summaries` | PK `(match_id, game_no, innings)`; three grounded highlights |
 | `push_subscriptions` | endpoint unique, keys, user_id |
 

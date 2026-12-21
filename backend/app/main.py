@@ -15,8 +15,10 @@ from app.cricket.simulator import Simulator
 from app.db import make_engine, make_sessionmaker
 from app.realtime.bus import LocalBus, RedisBus
 from app.realtime.hub import Hub, dumps
-from app.routes import auth, matches, ws
+from app.routes import auth, chat, matches, predictions, ws
 from app.seed import ensure_admin
+from app.services.predictions import leaderboard
+from app.services.ratelimit import RateLimiter
 
 log = logging.getLogger("krikbuzz")
 
@@ -27,6 +29,7 @@ async def lifespan(app: FastAPI):
     app.state.sessionmaker = None
     app.state.simulators = {}
     app.state.hub = None
+    app.state.limiter = RateLimiter()
     engine = None
     bus = bus_task = None
     if settings.database_url:
@@ -41,9 +44,18 @@ async def lifespan(app: FastAPI):
             stall_after=settings.ball_interval_seconds + 0.75,
         )
         bus = (
-            RedisBus(settings.redis_url, settings.jwt_secret) if settings.redis_url else LocalBus()
+            RedisBus(
+                settings.redis_url,
+                settings.jwt_secret,
+                channel=f"krikbuzz:{settings.database_schema}:events",  # isolates test runs
+            )
+            if settings.redis_url
+            else LocalBus()
         )
         app.state.hub, app.state.bus = hub, bus
+        app.state.limiter = RateLimiter(
+            getattr(bus, "redis", None), prefix=f"krikbuzz:{settings.database_schema}:rl"
+        )
         bus_task = asyncio.create_task(bus.run(hub.handle, hub.catch_up_all), name="bus")
         hub.start()
 
@@ -57,6 +69,19 @@ async def lifespan(app: FastAPI):
 
         async def publish(msg: dict) -> None:
             await bus.publish(dumps(msg))
+            if "overSummary" in msg:  # an over was settled: push the fresh leaderboard
+                async with app.state.sessionmaker() as db:
+                    board = await leaderboard(db, msg["matchId"], limit=10)
+                await bus.publish(
+                    dumps(
+                        {
+                            "type": "leaderboard",
+                            "matchId": msg["matchId"],
+                            "over": msg["overSummary"],
+                            **board,
+                        }
+                    )
+                )
 
         sim.listeners.append(publish)
         if settings.simulator_idle_pause_seconds > 0:
@@ -117,6 +142,8 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(matches.router)
+    app.include_router(predictions.router)
+    app.include_router(chat.router)
     app.include_router(ws.router)
     return app
 

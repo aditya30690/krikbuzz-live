@@ -2,7 +2,7 @@
 
 AI-powered real-time cricket match centre: an always-live simulated match, ball-by-ball WebSocket feed with gap-free replay, over predictions with a live leaderboard, moderated fan chat, grounded AI commentary and Q&A, all wrapped in a cinematic scroll-driven 3D landing.
 
-> Status: **Phase 4 (real-time WebSockets + Redis fan-out)** complete. See the feature table below; nothing is marked done until it is tested.
+> Status: **Phase 5 (predictions, leaderboard, chat)** complete. See the feature table below; nothing is marked done until it is tested.
 
 ## Stack
 | Layer | Tech |
@@ -44,6 +44,10 @@ All configuration is via environment variables; see [.env.example](.env.example)
 - `GET /api/matches/:id/balls?since=N&limit=L` → `{"balls":[...],"lastSeq":N,"hasMore":bool}`: balls with `seq > since`, ascending, at most 1000 per page (`hasMore` → ask again from the last seq). Without `since`: the most recent `limit` balls.
 - Ball object (REST and WebSocket): `{"type":"ball","seq","matchId","game","innings","over","ball","label":"12.3","legal","battingTeam","batter","nonStriker","bowler","runs","runsBat","extras":{type,runs}|null,"boundary","wicket":{kind,playerOut}|null,"freeHit","event":"FOUR"|"SIX"|"WICKET"|null,"marker":"over_end"|"innings_end"|"match_end"|null,"score":{runs,wickets,overs,legalBalls,runRate},"ts"}`.
 - WebSocket `/ws?matchId=demo&since=N`: first `{"type":"hello","lastSeq"}`, then every ball with `seq > N` in order (replay), then `{"type":"live"}`, then live balls. Without `since`: live from now. Close codes: 4400 bad query, 4404 unknown match, 1013 too slow (reconnect with `since`).
+- `POST /api/matches/:id/predictions` `{innings, over, bucket}` (auth) → **201** `{"prediction":{id,matchId,game,innings,over,bucket,status:"pending",points:null,overRuns,createdAt}}`. `over` is zero-based. 409 if the over has begun (its first delivery, legal or not) or already predicted; 422 invalid. Points when the over ends: exact bucket 10, adjacent 3, else 0 (runs = all runs in the over incl. extras). Overs never bowled (innings ended) become `void`. After a game ends, predictions target the next game. `GET .../predictions` → the caller's own.
+- `GET /api/matches/:id/leaderboard` → `{"leaderboard":[{rank,userId,name,points,settled,exact}],"players":N}` (ties share a rank). Also pushed live over WebSocket as `{"type":"leaderboard",...}` after every over.
+- `POST /api/matches/:id/chat` `{text}` (auth) → **201** `{"message":{type:"chat",id,matchId,user:{id,name},text,createdAt}}`; 429 with `Retry-After` past 5 messages/10 s (blocked attempts count); **422** if moderation blocks it. `GET .../chat?before=&limit=` → `{"messages":[...]}` oldest first. New messages are pushed over WebSocket.
+- Login is throttled to 10 attempts per account per 5 minutes (429).
 - `POST /api/matches/:id/simulate` (admin): optional body `{"event":"dot|single|two|three|four|six|wicket|wide|noball|bye|legbye","count":1-30}` bowls deliveries immediately → `{"balls":[...]}`.
 - JSON everywhere. Errors: `{"detail": "<message>"}` with the proper HTTP status (401, 403, 404, 409, 422, 429).
 - Collections are wrapped in an object named after the resource: `{"matches":[...]}`, `{"balls":[...]}`, `{"leaderboard":[...]}`.
@@ -59,8 +63,8 @@ Full contract and formats: [ARCHITECTURE.md](ARCHITECTURE.md).
 | M1 | Signup/login, Argon2id, JWT, fan/admin roles | Done, 38 tests (contract, security, concurrency, constraints) |
 | M2 | Always-live `demo` match, a ball every 2.5 s, looping forever | Done: 315 engine tests + 23 simulator/API tests |
 | M3 | WebSocket fan-out, ordered replay, reconnect recovery | Done: 12 WS tests; load test 60 clients, 925 live deliveries, max 29 ms, 0 gaps/dups across 10 reconnects (single instance) |
-| M4 | Predictions and leaderboard | Planned (Phase 5) |
-| M5 | Fan chat, rate limit, moderation | Planned (Phase 5/6) |
+| M4 | Predictions (locked before the over starts, one per fan per over, 10/3/0) and live leaderboard | Done: 30 tests incl. concurrent duplicates and predictions racing the first ball |
+| M5 | Persistent live chat, 5 msgs/10 s (Redis, cross-instance), moderation 422 | Done (deterministic filter); AI moderation layer in Phase 6 |
 | M6 | AI commentary, Ask the Match | Planned (Phase 6) |
 | M7 | Responsive, accessible UI | Planned (Phase 7) |
 | G1 | Redis scaling across 2 instances | Done: 64 clients split over 2 instances via Redis Cloud, 1,515 live deliveries, max 68 ms, 0 gaps/dups across 12 reconnects; leader crash failover measured 6.6 s |

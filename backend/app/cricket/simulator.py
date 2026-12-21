@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.cricket.engine import GameState, new_game, play_delivery
 from app.cricket.views import ball_json
 from app.models import Ball, Game, MatchState
+from app.services.predictions import settle_over
 
 log = logging.getLogger("krikbuzz.simulator")
 
@@ -144,6 +145,17 @@ class Simulator:
                 result = rec.pop("result")
                 ball = Ball(match_id=self.match_id, seq=seq, **rec)
                 db.add(ball)
+                settled = None
+                if rec["marker"] is not None:  # over (or innings) complete: settle atomically
+                    await db.flush()
+                    settled = await settle_over(
+                        db,
+                        self.match_id,
+                        rec["game_no"],
+                        rec["innings"],
+                        rec["over"],
+                        innings_over=rec["marker"] != "over_end",
+                    )
                 if result is not None:
                     await db.execute(
                         update(Game)
@@ -157,6 +169,8 @@ class Simulator:
             msg = ball_json(self.match_id, ball, ts_ms=int(time.time() * 1000))
             if result is not None:
                 msg["result"] = result
+            if settled is not None:
+                msg["overSummary"] = settled
         for fn in self.listeners:
             try:
                 await fn(msg)
