@@ -13,7 +13,7 @@
 | 5 Predictions/Leaderboard/Chat | Done | 12-21 |
 | 6 AI | Done | 12-21 |
 | 7 Cinematic frontend + accounts | Done | 12-21 |
-| 8 Bonus (push, PWA, voice) | — | |
+| 8 Bonus (push, PWA, voice) | Done | 12-21 |
 | 9 Testing/Audit | — | |
 | 10 Deploy/Docs/Submit | — | |
 
@@ -73,7 +73,12 @@
 - Email: `services/mailer.py` (SMTP). Not configured locally → /forgot answers 503 honestly. Keys in `.env.example`.
 - Frontend: React 19 + three.js landing (`src/three/`), pages in `src/pages/`, design system in `src/index.css` (mobile-first). Stills rendered from our own 3D scene: `public/img/{stadium,aerial,ball}.webp` (205 KB total). `scripts/shots.mjs` = headless Edge screenshots + overflow + link-click probe (output in git-ignored `.tmp/`).
 
+## Phase 8 facts
+- Alembic head `0006` (push_subscriptions). VAPID keys generated into `backend/.env` (subject placeholder `mailto:noreply@example.com`; set a real contact for production). Routes `routes/push.py`, sender `services/webpush.py`, dispatcher `services/alerts.py` (simulator listener).
+- Frontend: `lib/pwa.ts` (SW registration in production builds only, install prompt, online state), `lib/push.ts`, `lib/speech.ts`; `pwa/sw.template.js` + Vite plugin emits `dist/sw.js`. Test the PWA with `vite preview` (port 4173), not the dev server.
+
 ## Verified
+- Phase 8: 463 passed (9 push tests: RFC 8291 vector, round trip, VAPID JWT, SSRF allow-list, routes, prefs-aware fan-out, 410 pruning). Real FCM: our signed request → 410 (fake device, auth accepted); mis-signed → 403. Headless Edge on the production build: SW active and controlling, shell cached; offline reload shows "Saved HH:MM" scorecard + banner (no live claim); back online → LIVE with fresh score; DevTools-delivered push displays "WICKET! MON 101/4 (12.3 ov)" with icon and /arena link; Install button offered (beforeinstallprompt fired); voice: mic blocked → clear message, unsupported browser → mic hidden + message; push unsupported → message. Not verifiable headless: a real browser push subscription ("push service error" in headless) and real speech recognition.
 - Phase 7: 454 passed (7 new account/passkey tests incl. a software authenticator: register, login, replay, wrong origin, forged signature). ruff clean; tsc clean; oxlint 0 errors; build OK (main JS 93 KB gzip; three.js 147 KB gzip, landing only). Screens checked at 320/375/390/430/768/1024/1440/1920 + 844×390 landscape, light and dark: no horizontal overflow; nav link probe: every visible link is the topmost element. Live SIX via admin simulate shows the in-scoreboard celebration.
 - Phase 6: 447 passed (14 AI tests). Live, real keys, ~10 requests: commentary 71/90 grounded in 2.7 s, Ask via AI verified, moderation flagged a threat in 0.2 s, summary rewritten with numbers intact, real server stored AI lines on live balls.
 - Phase 1: health contract, builds, lint.
@@ -91,5 +96,7 @@
 
 5. Password-reset email needs SMTP settings (see README); passkeys in production need WEBAUTHN_RP_ID/ORIGINS for the real domain.
 
+6. Real-device push delivery and voice recognition still to be tried on a phone after deployment (needs HTTPS).
+
 ## Next step
-Phase 8: wicket push notifications, installable PWA with offline scorecard, voice Ask.
+Phase 9: full testing/audit (awaiting approval).

@@ -21,6 +21,9 @@ os.environ["APP_ENV"] = "test"
 os.environ["SIMULATOR_ENABLED"] = "false"  # tests drive the simulator explicitly
 os.environ["GROQ_API_KEY"] = ""  # tests never call real AI providers
 os.environ["GEMINI_API_KEY"] = ""
+os.environ["VAPID_PUBLIC_KEY"] = ""  # tests never send real push messages
+os.environ["VAPID_PRIVATE_KEY"] = ""
+os.environ["VAPID_SUBJECT"] = ""
 
 from app.config import get_settings  # noqa: E402
 

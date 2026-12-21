@@ -17,9 +17,10 @@ from app.cricket.simulator import Simulator
 from app.db import make_engine, make_sessionmaker
 from app.realtime.bus import LocalBus, RedisBus
 from app.realtime.hub import Hub, dumps
-from app.routes import account, ai, auth, chat, matches, passkeys, predictions, ws
+from app.routes import account, ai, auth, chat, matches, passkeys, predictions, push, ws
 from app.routes.ai import ensure_summaries
 from app.seed import ensure_admin
+from app.services.alerts import PushAlerts
 from app.services.predictions import leaderboard
 from app.services.ratelimit import RateLimiter
 
@@ -35,6 +36,7 @@ async def lifespan(app: FastAPI):
     app.state.limiter = RateLimiter()
     app.state.llm = llm = LLM(settings.groq_api_key, settings.gemini_api_key, default_chains())
     app.state.commentary = None
+    app.state.alerts = None
     engine = None
     tasks: set[asyncio.Task] = set()
     bus = bus_task = None
@@ -115,6 +117,10 @@ async def lifespan(app: FastAPI):
             t.add_done_callback(tasks.discard)
 
         sim.listeners.append(on_innings_end)
+
+        # Web Push alerts (wickets; boundaries/results if opted in), sent in the background.
+        app.state.alerts = PushAlerts(app.state.sessionmaker, settings)
+        sim.listeners.append(app.state.alerts.on_ball)
         if settings.simulator_idle_pause_seconds > 0:
             limit = settings.simulator_idle_pause_seconds
             sim.should_pause = lambda: hub.idle_for() > limit
@@ -128,6 +134,8 @@ async def lifespan(app: FastAPI):
     yield
     if app.state.commentary is not None:
         await app.state.commentary.stop()
+    if app.state.alerts is not None:
+        await app.state.alerts.close()
     for t in list(tasks):
         t.cancel()
     for sim in app.state.simulators.values():
@@ -184,6 +192,7 @@ def create_app() -> FastAPI:
     app.include_router(predictions.router)
     app.include_router(chat.router)
     app.include_router(ai.router)
+    app.include_router(push.router)
     app.include_router(ws.router)
     return app
 

@@ -75,13 +75,22 @@ Full contract and formats: [ARCHITECTURE.md](ARCHITECTURE.md).
 | M7 | Responsive, accessible UI | Done: mobile-first (checked 320–1920 px and landscape), loading/empty/error states, keyboard focus, reduced motion, light/dark/system themes; cinematic 3D landing with a static fallback |
 | G1 | Redis scaling across 2 instances | Done: 64 clients split over 2 instances via Redis Cloud, 1,515 live deliveries, max 68 ms, 0 gaps/dups across 12 reconnects; leader crash failover measured 6.6 s |
 | G2 | AI innings summary | Done: 3 highlights chosen from the scorecard, AI-phrased, each rewrite checked to keep exactly its numbers and players |
-| B | Push notifications, PWA, voice Ask | Planned (Phase 8) |
+| B1 | Wicket push notifications | Done: Web Push (VAPID + RFC 8291 encryption, no extra dependency), opt-in per device, wicket/boundary/result preferences, sent once by the bowling instance; 9 tests incl. the RFC test vector |
+| B2 | Installable PWA, offline scorecard | Done: manifest + icons, service worker precaches the app shell; offline the last saved scorecard is shown labelled "Saved HH:MM" (never as live) and recovers automatically |
+| B3 | Voice Ask the Match | Done: browser speech recognition (Chrome, Edge, Safari) with optional spoken answers; hidden with a message where unsupported |
 
 ## Password-reset email (optional)
 Without SMTP settings the reset form says email is not configured (no fake success). To enable it, set in `.env`:
 - Gmail: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=<your Gmail>`, `SMTP_PASSWORD=<16-character App Password>` (Google Account → Security → 2-Step Verification → App passwords), `MAIL_FROM=<your Gmail>`.
 - or Brevo (free): `SMTP_HOST=smtp-relay.brevo.com`, `SMTP_PORT=587`, SMTP login/key from Brevo.
 - `PUBLIC_URL` = the site's address (used in the link). For passkeys in production also set `WEBAUTHN_RP_ID` (bare domain) and `WEBAUTHN_ORIGINS`.
+
+## Push notifications, offline and voice
+- **Alerts:** Profile → Notifications → *Turn on wicket alerts* (needs a signed-in fan and the production build/installed app, because alerts are delivered to the service worker). iPhone/iPad: add to Home Screen first (iOS 16.4+). Preferences choose wickets (default on), boundaries, results.
+- **Server keys:** set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (see `.env.example`). Subscriptions are only accepted for the browsers' push services (FCM, Mozilla, Windows, Apple), so the server can't be made to call other URLs.
+- **Install / offline:** the browser's *Install app* (or the header's install button). `/api` and `/ws` are never cached; offline you see the scorecard this device last saved, marked with its time; chat, predictions and Ask are disabled until you reconnect.
+- **Voice:** the mic in Ask the Match uses the browser's speech service (Chrome/Edge send audio to their provider; Krikbuzz never receives audio). Firefox has no speech recognition, so typing is shown instead.
+- Local check of the production build: `npm run build && npx vite preview` (proxies `/api` and `/ws` like dev).
 
 ## Test logins
 Published with the live site (Phase 10). Admins come only from server config (`ADMIN_EMAIL`/`ADMIN_PASSWORD`); signup always creates fans.

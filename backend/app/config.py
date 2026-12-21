@@ -58,6 +58,11 @@ class Settings(BaseSettings):
     smtp_ssl: bool = False  # True for implicit TLS (port 465); otherwise STARTTLS is required
     mail_from: str = ""
     public_url: str = "http://localhost:5173"  # used in emailed links
+    # Web Push (wicket alerts). Generate once with `python -m app.services.webpush`;
+    # unset -> push routes answer 503. The subject must be a mailto: or https: contact.
+    vapid_public_key: str = ""
+    vapid_private_key: str = ""
+    vapid_subject: str = ""
     # WebAuthn passkeys: the RP ID is the site's domain; origins are the exact page origins.
     webauthn_rp_id: str = "localhost"
     webauthn_rp_name: str = "Krikbuzz Live"

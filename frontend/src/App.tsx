@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { ErrorBoundary, StateView, TopBar } from './components/ui'
+import { ConnectionBanner, ErrorBoundary, StateView, TopBar } from './components/ui'
 import { AuthProvider } from './lib/auth'
 import { LiveProvider } from './lib/live'
 import { usePath } from './lib/router'
@@ -55,6 +55,7 @@ function Routes() {
         Skip to content
       </a>
       <TopBar />
+      <ConnectionBanner />
       <ErrorBoundary label="This page" key={path}>
         {body}
       </ErrorBoundary>

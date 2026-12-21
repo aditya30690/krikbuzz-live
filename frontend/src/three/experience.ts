@@ -421,11 +421,18 @@ export async function createExperience(
       const lift = ease(seg(p, 0.1, 0.3))
       const top = ease(seg(p, 0.42, 0.56))
       const el = top * (Math.PI / 2 - 0.02)
-      const dist = lerp(mobile ? 9.2 : 7.6, 7.8, top)
+      // Phones in portrait: size and place the ball in the band above the headline
+      // (radius <= 37% of width and 16.5% of height, top edge below the section label).
+      const portrait = mobile && height > width
+      const tanHalf = Math.tan(THREE.MathUtils.degToRad(ballCam.fov / 2))
+      const rPx = Math.min(0.37 * width, 0.165 * height)
+      const fitDist = portrait ? height / 2 / (rPx * tanHalf) : mobile ? 9.2 : 7.6
+      const fitY = portrait ? (1 - (2 * (112 + rPx)) / height) * fitDist * tanHalf : 0.85
+      const dist = lerp(fitDist, 7.8, top)
       ballCam.position.set(0, Math.sin(el) * dist, Math.cos(el) * dist)
       ballCam.lookAt(0, 0, 0)
       const x = mobile ? 0 : lerp(lerp(1.85, 1.35, lift), 0, top)
-      const y = mobile ? lerp(lerp(0.85, 1.25, lift), 0, top) : lerp(lerp(-0.05, 0.75, lift), 0, top)
+      const y = mobile ? lerp(lerp(fitY, fitY + 0.3, lift), 0, top) : lerp(lerp(-0.05, 0.75, lift), 0, top)
       ballRoot.position.set(x, y * (1 - top), 0)
       catcher.visible = top < 0.98
       if (!reduced) {

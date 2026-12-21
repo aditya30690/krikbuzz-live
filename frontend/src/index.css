@@ -233,7 +233,7 @@ a {
   color: #fff;
   box-shadow: 0 10px 24px -12px rgba(200, 16, 46, 0.7);
 }
-.pill.ghost {
+.pill.plain {
   background: transparent;
 }
 .pill.sm {
@@ -1312,7 +1312,7 @@ table.card-table {
 /* Chat + Ask */
 .chat {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   /* leave room for the header, page title and the mobile tab bar */
   height: calc(100dvh - 300px - var(--safe-b));
   min-height: 340px;
@@ -1345,8 +1345,13 @@ table.card-table {
   overflow-wrap: anywhere;
   min-width: 0;
 }
-.msgs > :first-child {
+.msgs > :first-child:not(.state) {
   margin-top: auto; /* few messages sit at the bottom, like a messenger */
+}
+@media (max-width: 480px) {
+  .msgs .suggest .pill:nth-child(n + 4) {
+    display: none; /* keep the empty Ask state compact on phones */
+  }
 }
 .msgs > .msg {
   max-width: 88%;
@@ -1980,6 +1985,13 @@ table.card-table {
 }
 
 /* ---------------------------------------------------------------- utilities */
+.wrap-row .pill,
+.stack > .pill {
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+}
 .stack {
   display: grid;
   gap: 14px;
@@ -1997,7 +2009,42 @@ table.card-table {
   overscroll-behavior: contain;
 }
 
+.icon-btn.mic.on {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+  animation: pulse 1.4s infinite;
+}
+.icon-btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.banner svg {
+  flex: none;
+}
+
 /* ---------------------------------------------------------------- breakpoints (mobile-first) */
+/* Very narrow phones (320-399 px): the header must fit brand + install + theme + account. */
+@media (max-width: 399px) {
+  .top-actions {
+    gap: 6px;
+  }
+  .top-actions .status-dot {
+    display: none; /* the scoreboard and banner already show connection state */
+  }
+  .top-actions .icon-btn,
+  .top-actions .user-btn {
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+  }
+  .top-actions .pill.sm {
+    padding: 0 12px;
+  }
+  .topbar {
+    gap: 6px;
+  }
+}
 @media (min-width: 400px) {
   .brand .muted {
     display: inline;
@@ -2113,6 +2160,18 @@ table.card-table {
 @media (min-width: 1440px) {
   .score-big {
     font-size: 104px;
+  }
+}
+/* Short portrait phones (e.g. 320x568, 375x667): a smaller headline keeps it clear of the ball. */
+@media (max-width: 719px) and (max-height: 760px) and (orientation: portrait) {
+  .hero-copy h1 {
+    font-size: clamp(30px, 9.4vw, 40px);
+  }
+  .hero-copy {
+    bottom: 72px;
+  }
+  .hero-meta {
+    margin-top: 14px;
   }
 }
 /* Landscape phones: keep the scoreboard short so content stays reachable. */

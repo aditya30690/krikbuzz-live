@@ -31,7 +31,7 @@ Exactly one instance (the holder of a lease in `match_state`) runs the simulator
 | AI provider chain per task: Groq first, Gemini fallback; overall time budget per request; 429 benches a model for `retry-after`; a daily reserve keeps shared models for Ask; keys absent → AI off, templates on | Free-tier quotas are never exceeded and AI outages degrade to labelled deterministic output, never to errors |
 | Moderation AI runs after the local filter with a 2.5 s budget and fails open | Chat stays responsive; unambiguous abuse is still always blocked by layer 1 |
 
-## Data model (migrations 0001 users, 0002 matches/match_state/games/balls, 0003 predictions/chat, 0004 commentary/innings_summaries, 0005 accounts/passkeys)
+## Data model (migrations 0001 users, 0002 matches/match_state/games/balls, 0003 predictions/chat, 0004 commentary/innings_summaries, 0005 accounts/passkeys, 0006 push_subscriptions)
 | Table | Purpose / key constraints |
 |---|---|
 | `users` | email unique, argon2id hash, `role` CHECK in (`fan`,`admin`); `token_version` (JWT `ver`, bumped on password change/reset), `avatar` (data URL, CHECK ≤120 kB), `favorite_team`, `prefs` JSONB |
@@ -46,7 +46,7 @@ Exactly one instance (the holder of a lease in `match_state`) runs the simulator
 | `predictions` | UNIQUE `(user_id, match_id, game_no, innings, over)`; CHECKs on bucket, over range, status (`pending`/`settled`/`void`), points in (0,3,10), settled ⇔ points set |
 | `chat_messages` | identity PK, match, user, text 1-280 chars (CHECK) |
 | `innings_summaries` | PK `(match_id, game_no, innings)`; three grounded highlights |
-| `push_subscriptions` | endpoint unique, keys, user_id |
+| `push_subscriptions` | endpoint unique (https, push-service allow-list), p256dh/auth keys, user_id; failures counter (pruned at 5, or at once on 404/410) |
 
 ## API contract
 | Method | Path | Body | Response |
@@ -68,6 +68,11 @@ Account, password-reset and passkey routes are listed in the README; they add fi
 
 ## Frontend
 One WebSocket per tab (`lib/liveFeed.ts`: replay from `since`, dedupe, gap refill, backoff reconnect) feeds a React context; scorecards and charts are derived from stored balls only. If the API is unreachable the page retries with backoff and says so. FOUR/SIX/WICKET celebrations play inside the scoreboard (toggle stored per device and in the account). The landing's 3D scene is code-split and only loads on capable devices; still images rendered from it are reused as page art.
+
+## Push, PWA and voice (Phase 8)
+- **Push:** `GET /api/push/key`, `POST /api/push/subscriptions` (auth), `POST /api/push/unsubscribe`, `GET /api/push/subscriptions`, `POST /api/push/test` (3/min). `services/webpush.py` implements RFC 8291 aes128gcm encryption and RFC 8292 VAPID (ES256 via PyJWT + cryptography). `services/alerts.py` is a simulator listener: only the instance that bowled the ball sends, so with 2 instances each wicket is pushed once; sending runs in a background task (16 concurrent, 10 s timeout) and never touches the feed. TTL 300 s, urgency high.
+- **PWA:** `public/manifest.webmanifest`; `pwa/sw.template.js` is turned into `sw.js` at build time with the precache list (shell, Latin fonts, icons, images; the three.js chunk is cached on first use). Navigation is network-first with the cached shell as fallback; static files cache-first; `/api` and `/ws` bypass the worker. The page itself stores the current game's balls (`kb.scorecard.v1`, ~100–300 balls) every 15 s while live; that snapshot is only shown when the server is unreachable, labelled with its save time.
+- **Voice:** Web Speech API recognition in the page (interim text into the box, final text is asked); optional `speechSynthesis` reading of answers to spoken questions.
 
 Authenticated routes use `Authorization: Bearer <token>`. Errors are `{"detail": "..."}`.
 `over` is zero-based (ball `12.3` → `over: 12`, `ball: 3`). Bucket scoring: exact 10, adjacent 3, otherwise 0.

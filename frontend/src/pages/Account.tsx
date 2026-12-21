@@ -8,6 +8,8 @@ import { ballChip, type Ball } from '../lib/cricket'
 import { MATCH_ID } from '../lib/live'
 import { useCelebrations } from '../lib/prefs'
 import { Link, navigate } from '../lib/router'
+import { useInstall } from '../lib/pwa'
+import { disablePush, enablePush, pushState, sendTestPush, type PushState } from '../lib/push'
 import { useTheme } from '../lib/theme'
 import { loginWithPasskey, passkeysSupported, registerPasskey, type Passkey } from '../lib/webauthn'
 
@@ -547,6 +549,106 @@ function PasskeysCard({ onChange }: { onChange: () => void }) {
   )
 }
 
+
+const PUSH_TEXT: Record<PushState, string> = {
+  checking: 'Checking this device…',
+  unsupported: 'This browser cannot receive push notifications.',
+  'needs-install': 'On iPhone and iPad, notifications work after you add Krikbuzz to your Home Screen (Share → Add to Home Screen), then open it from there.',
+  'no-sw': 'Notifications need the installed or production build of the app (the service worker is not running in this development preview).',
+  unconfigured: 'Push notifications are not configured on this server yet.',
+  denied: 'Notifications are blocked for this site. Allow them in your browser’s site settings, then come back here.',
+  off: 'Get a notification on this device the moment a wicket falls, even when the app is closed.',
+  on: 'This device receives alerts. Choose which ones below.',
+}
+
+function AlertsCard() {
+  const [state, setState] = useState<PushState>('checking')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ error?: string; ok?: string }>({})
+  useEffect(() => {
+    pushState()
+      .then(setState)
+      .catch((e: Error) => {
+        setState('off')
+        setMsg({ error: e.message })
+      })
+  }, [])
+  const run = async (fn: () => Promise<PushState>, ok?: string) => {
+    setBusy(true)
+    setMsg({})
+    try {
+      const next = await fn()
+      setState(next)
+      if (ok && next === 'on') setMsg({ ok })
+    } catch (e) {
+      setMsg({ error: (e as Error).message })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const test = async () => {
+    setBusy(true)
+    setMsg({})
+    try {
+      const r = await sendTestPush()
+      setMsg(r.sent ? { ok: `Test alert sent to ${r.sent} device${r.sent > 1 ? 's' : ''}. It should appear in a few seconds.` } : { error: 'The push service did not accept the test alert. Turn alerts off and on again.' })
+    } catch (e) {
+      setMsg({ error: (e as Error).message })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="stack">
+      <p className="hint" style={{ margin: 0 }} role="status">
+        {PUSH_TEXT[state]}
+      </p>
+      <div className="wrap-row">
+        {state === 'off' ? (
+          <button className="pill brand" onClick={() => run(enablePush, 'Wicket alerts are on for this device.')} disabled={busy}>
+            <Icon name="bell" /> {busy ? 'Waiting for permission…' : 'Turn on wicket alerts'}
+          </button>
+        ) : null}
+        {state === 'on' ? (
+          <>
+            <button className="pill" onClick={test} disabled={busy}>
+              <Icon name="bell" /> Send a test alert
+            </button>
+            <button className="pill plain" onClick={() => run(disablePush)} disabled={busy}>
+              Turn off on this device
+            </button>
+          </>
+        ) : null}
+      </div>
+      <Alert error={msg.error} ok={msg.ok} />
+    </div>
+  )
+}
+
+function AppCard() {
+  const { canPrompt, installed, iosHint, install } = useInstall()
+  const [msg, setMsg] = useState<string | null>(null)
+  return (
+    <div className="stack">
+      <p className="hint" style={{ margin: 0 }}>
+        {installed
+          ? 'You are using the installed app. The last scorecard you saw stays available offline.'
+          : iosHint
+            ? 'Install on iPhone or iPad: tap Share, then “Add to Home Screen”.'
+            : canPrompt
+              ? 'Install Krikbuzz for a full-screen app with an offline scorecard and wicket alerts.'
+              : 'Use your browser menu’s “Install app” or “Add to Home screen” option when it appears. The scorecard you last saw is kept for offline viewing.'}
+      </p>
+      {canPrompt ? (
+        <button className="pill brand" style={{ justifySelf: 'start' }} onClick={async () => setMsg((await install()) ? 'Installing…' : 'Install cancelled.')}>
+          <Icon name="download" /> Install app
+        </button>
+      ) : null}
+      {msg ? <p className="hint">{msg}</p> : null}
+    </div>
+  )
+}
+
 export function ProfilePage() {
   const { user, ready, logout, update } = useAuth()
   const [theme, setTheme] = useTheme()
@@ -747,11 +849,14 @@ export function ProfilePage() {
               ))}
             </div>
           </Card>
+          <Card title="Notifications" accent="var(--thr)">
+            <AlertsCard />
+          </Card>
           <Card title="Preferences" accent="var(--red)">
             <Toggle label="Scoreboard celebrations" hint="FOUR, SIX and WICKET effects inside the scoreboard" on={fxOn} onChange={setFxOn} />
-            <Toggle label="Wicket alerts" hint="Saved now; used by push notifications in a later phase" on={prefs.wicketAlerts ?? true} onChange={(v) => setPref('wicketAlerts', v)} />
-            <Toggle label="Boundary alerts" on={prefs.boundaryAlerts ?? false} onChange={(v) => setPref('boundaryAlerts', v)} />
-            <Toggle label="Match start and result alerts" on={prefs.matchAlerts ?? true} onChange={(v) => setPref('matchAlerts', v)} />
+            <Toggle label="Wicket alerts" hint="Push notification for every wicket" on={prefs.wicketAlerts ?? true} onChange={(v) => setPref('wicketAlerts', v)} />
+            <Toggle label="Boundary alerts" hint="Every FOUR and SIX (frequent)" on={prefs.boundaryAlerts ?? false} onChange={(v) => setPref('boundaryAlerts', v)} />
+            <Toggle label="Result alerts" hint="When a game finishes" on={prefs.matchAlerts ?? true} onChange={(v) => setPref('matchAlerts', v)} />
             <div className="setting">
               <div style={{ fontWeight: 600 }}>Theme</div>
               <div role="radiogroup" aria-label="Theme" className="tabs">
@@ -762,6 +867,9 @@ export function ProfilePage() {
                 ))}
               </div>
             </div>
+          </Card>
+          <Card title="App" accent="var(--mon)">
+            <AppCard />
           </Card>
           <Card title="Change password" accent="var(--blue)">
             <SecurityCard />

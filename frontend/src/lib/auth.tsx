@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, tokenStore } from './api'
+import { syncPush } from './push'
 
 export type Prefs = { celebrations?: boolean; wicketAlerts?: boolean; boundaryAlerts?: boolean; matchAlerts?: boolean; sounds?: boolean }
 export type User = {
@@ -38,6 +39,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => tokenStore.set(null))
       .finally(() => setReady(true))
   }, [])
+
+  // A browser that already allowed alerts is re-attached to whoever signs in on it.
+  const uid = user?.id
+  useEffect(() => {
+    if (uid) syncPush().catch(() => undefined)
+  }, [uid])
 
   useEffect(() => {
     const drop = () => {

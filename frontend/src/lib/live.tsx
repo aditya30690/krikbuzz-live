@@ -5,6 +5,27 @@ import { openLiveFeed, type FeedStatus } from './liveFeed'
 
 export const MATCH_ID = 'demo'
 const KEEP = 1200 // balls kept in memory: the current and previous game
+const SNAP_KEY = 'kb.scorecard.v1' // offline scorecard: real balls of the current game only
+type Snapshot = { savedAt: number; match: MatchSnapshot; balls: Ball[] }
+
+function readSnapshot(): Snapshot | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(SNAP_KEY) ?? 'null') as Snapshot | null
+    return s?.balls?.length && s.match ? s : null
+  } catch {
+    return null
+  }
+}
+function writeSnapshot(match: MatchSnapshot | null, balls: Ball[]) {
+  const last = balls[balls.length - 1]
+  if (!match || !last) return
+  try {
+    const game = balls.filter((b) => b.game === last.game)
+    localStorage.setItem(SNAP_KEY, JSON.stringify({ savedAt: Date.now(), match, balls: game }))
+  } catch {
+    /* storage full or blocked: offline view simply unavailable */
+  }
+}
 
 export type MatchSnapshot = {
   id: string
@@ -29,6 +50,8 @@ type LiveState = {
   loadError: string | null
   /** Seconds until the next automatic retry after a failed load, or null. */
   retryIn: number | null
+  /** Set when showing the scorecard saved on this device (server unreachable): its save time. */
+  savedAt: number | null
   retry: () => void
   teamName: (short: string) => string
   otherTeam: (short: string) => string
@@ -47,6 +70,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const [fx, setFx] = useState<Ball | null>(null)
   const [attempt, setAttempt] = useState(0)
   const [retryIn, setRetryIn] = useState<number | null>(null)
+  const [savedAt, setSavedAt] = useState<number | null>(null)
+  const latest = useRef<{ match: MatchSnapshot | null; balls: Ball[] }>({ match: null, balls: [] })
   const failures = useRef(0)
   const subs = useRef(new Set<(e: LiveEvent) => void>())
   const liveRef = useRef(false)
@@ -75,6 +100,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         failures.current = 0
         setRetryIn(null)
         setLoadError(null)
+        setSavedAt(null)
         setMatch(m.match)
         setBalls(b.balls)
         setLoading(false)
@@ -101,6 +127,14 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         if (cancelled) return
         // Server restarting or the database waking up: keep retrying with backoff.
         const wait = Math.min(30, 2 ** failures.current++ * 2)
+        // Nothing on screen yet: fall back to the scorecard this device saved earlier,
+        // labelled with its time. Never presented as live.
+        const snap = latest.current.balls.length ? null : readSnapshot()
+        if (snap) {
+          setMatch(snap.match)
+          setBalls(snap.balls)
+          setSavedAt(snap.savedAt)
+        }
         setLoading(false)
         setLoadError(e.message)
         setStatus('offline')
@@ -120,6 +154,28 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       feed?.close()
     }
   }, [attempt, refreshMatch])
+
+  // Save the scorecard every 15 s while live, and when the page is hidden or closed.
+  useEffect(() => {
+    latest.current = { match, balls }
+  }, [match, balls])
+  const lastSave = useRef(0)
+  useEffect(() => {
+    if (status !== 'live' || savedAt || Date.now() - lastSave.current < 15_000) return
+    lastSave.current = Date.now()
+    writeSnapshot(match, balls)
+  }, [balls, match, status, savedAt])
+  useEffect(() => {
+    const save = () => {
+      if (document.visibilityState === 'hidden' && liveRef.current) writeSnapshot(latest.current.match, latest.current.balls)
+    }
+    document.addEventListener('visibilitychange', save)
+    window.addEventListener('pagehide', save)
+    return () => {
+      document.removeEventListener('visibilitychange', save)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [])
 
   const subscribe = useCallback((fn: (e: LiveEvent) => void) => {
     subs.current.add(fn)
@@ -142,13 +198,14 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       loading,
       loadError,
       retryIn,
+      savedAt,
       retry: () => setAttempt((a) => a + 1),
       teamName: (s) => names[s] ?? s,
       otherTeam: (s) => codes.find((c) => c !== s) ?? '',
       subscribe,
       fx,
     }
-  }, [match, balls, status, loading, loadError, retryIn, fx, subscribe])
+  }, [match, balls, status, loading, loadError, retryIn, savedAt, fx, subscribe])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

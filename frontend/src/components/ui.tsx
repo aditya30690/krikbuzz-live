@@ -1,4 +1,5 @@
 import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { useInstall, useOnline } from '../lib/pwa'
 import { Avatar, Icon } from './brand'
 import { useAuth } from '../lib/auth'
 import { game } from '../lib/cricket'
@@ -45,8 +46,8 @@ export function Scramble({ text, active = true, delay = 0 }: { text: string; act
 }
 
 export function StatusDot({ label = true }: { label?: boolean }) {
-  const { status } = useLive()
-  const text = { live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', offline: 'Offline' }[status]
+  const { status, savedAt } = useLive()
+  const text = savedAt ? `Saved ${hhmm(savedAt)}` : { live: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting', offline: 'Offline' }[status]
   return (
     <span className="status-dot mono" data-s={status} role="status" aria-live="polite">
       <i aria-hidden="true" />
@@ -72,6 +73,29 @@ export function LiveChip() {
         {last.score.overs} ov{tgt}
       </span>
     </span>
+  )
+}
+
+const hhmm = (t: number) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/** Honest connection state under the header: offline, saved scorecard, or reconnecting. */
+export function ConnectionBanner() {
+  const online = useOnline()
+  const { savedAt, status, balls, loading } = useLive()
+  if (loading) return null
+  const last = balls[balls.length - 1]
+  let text: string | null = null
+  if (savedAt) text = `You're offline. Showing the scorecard saved on this device at ${hhmm(savedAt)}. It is not live and updates as soon as you reconnect.`
+  else if (!online) text = last ? `You're offline. Scores are paused at ${last.battingTeam} ${last.score.runs}/${last.score.wickets} (${last.score.overs} ov) and will catch up automatically.` : "You're offline. Live scores will load when you reconnect."
+  else if (status === 'reconnecting') text = 'Reconnecting to the live feed… missed balls will be replayed in order.'
+  if (!text) return null
+  return (
+    <div className="wrap" style={{ paddingTop: 10 }}>
+      <div className={`banner${savedAt || !online ? '' : ' info'}`} role="status" aria-live="polite">
+        <Icon name="wifiOff" />
+        <span>{text}</span>
+      </div>
+    </div>
   )
 }
 
@@ -230,10 +254,21 @@ export function TopBar({ overlay = false }: { overlay?: boolean }) {
       )}
       <div className="top-actions">
         {!overlay ? <StatusDot /> : null}
+        <InstallButton />
         <ThemeMenu />
         <UserMenu />
       </div>
     </header>
+  )
+}
+
+function InstallButton() {
+  const { canPrompt, install } = useInstall()
+  if (!canPrompt) return null
+  return (
+    <button className="icon-btn" onClick={() => install()} aria-label="Install the Krikbuzz app" title="Install app">
+      <Icon name="download" />
+    </button>
   )
 }
 
