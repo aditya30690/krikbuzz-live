@@ -14,3 +14,7 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
 ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use fixed fake credentials and long literal SQL/JWT fixtures by design.
+"tests/*" = ["S105", "S106", "S608", "E501"]

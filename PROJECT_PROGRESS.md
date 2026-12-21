@@ -7,8 +7,8 @@
 |---|---|---|
 | 0 Planning | Approved with corrections | 12-21 |
 | 1 Foundation | Done | 12-21 |
-| 2 DB/Auth/Security | Next (needs managed Postgres URL) | |
-| 3 Simulator/Scoring | — | |
+| 2 DB/Auth/Security | Done | 12-21 |
+| 3 Simulator/Scoring | Next | |
 | 4 WS/Replay/Redis | — | |
 | 5 Predictions/Leaderboard/Chat | — | |
 | 6 AI | — | |
@@ -42,14 +42,19 @@
 - Compute (2 instances, always on): Oracle Always Free VM, or student credits (DigitalOcean / Azure). Free PaaS tiers sleep, which breaks M2.
 - AI: verify current Groq and Gemini free quotas in Phase 6; ~28.8K balls a day → batched calls.
 
-## Verified (Phase 1)
-- `pytest`: 3 passed (health exact bytes, 405, JSON 404). `ruff check`/`format`: clean. `oxlint`: clean.
-- `npm run build`: OK (JS 68 KB gz). Live `curl /api/health` → `{"status":"ok"}` 200, directly and via the Vite proxy.
-- Known: Starlette TestClient deprecation warning about httpx (harmless; revisit if it breaks).
+## Phase 2 facts (for resuming)
+- DB: Neon Postgres 18 (Singapore), **direct** endpoint (pooled `-pooler` URLs are rejected at startup). Schema `krikbuzz`. Alembic head `0001` (users).
+- `db.py` normalises pasted URLs (postgres:// to asyncpg, strips sslmode/channel_binding), TLS verify-full, pins search_path via an autocommitted SET on connect.
+- Tests: real Postgres in throwaway schema `test_<hex>` (dropped after); CI uses a postgres:16 service. Use `PYTHONUTF8=1` for Python scripts editing docs (Windows cp1252).
+- Dev server: `backend/.venv/Scripts/python -m uvicorn app.main:app --port 8000 --reload --reload-dir app`. Restart after editing `.env`. On Windows, kill orphaned `spawn_main` workers if a stale config is served.
 
-## Blockers / needs from user
-1. Push to GitHub: create an empty public repo `krikbuzz-live` (no README), then `git remote add origin <url>` + `git push -u origin main`.
-2. Before Phase 2: a managed Postgres connection string in `backend/.env` (not committed).
+## Verified
+- Phase 1: health contract, builds, lint.
+- Phase 2: `pytest` 38 passed (twice) against Neon: signup/login contract shapes, validation 422, case-insensitive email, 409 duplicate, 5 concurrent signups → exactly one 201, role injection ignored, bad/expired/forged/alg-none tokens 401, deleted user 401, fan 403 / admin 200, DB role overrides token, admin seed idempotent under concurrency, Argon2id persisted, 4 DB CHECK constraints. Live smoke test via Vite proxy OK. `ruff`: clean.
+
+## Risks / blockers
+1. Neon free tier compute-hour cap vs. a simulator writing every 3 s, 24/7: likely exceeds the free monthly hours. Verify the limit before Phase 4 deploy; alternatives: Supabase free (session pooler), or a self-hosted Postgres on the VM.
+2. GitHub remote not yet confirmed (user to create repo and push).
 
 ## Next step
-Phase 2: schema + Alembic migrations, signup/login (argon2id + JWT), roles, admin seed, auth contract tests.
+Phase 3: scoring engine (pure, unit-tested), simulator loop (one ball <=3 s), match_state/balls tables, seq persistence across restarts and loops, leader lock, GET /api/matches, GET /balls?since.

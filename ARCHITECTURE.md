@@ -20,7 +20,7 @@ Exactly one instance (the holder of a Postgres advisory lock) runs the simulator
 | AI work is asynchronous and never blocks the ball feed | Balls go out immediately; commentary follows as a separate message |
 | AI answers built only from a structured facts object computed by SQL | Grounding; deterministic fallbacks are labelled as such |
 
-## Data model (implemented from Phase 2)
+## Data model (`users` implemented in migration 0001; other tables arrive with their phases)
 | Table | Purpose / key constraints |
 |---|---|
 | `users` | email unique, argon2id hash, `role` CHECK in (`fan`,`admin`) |
@@ -52,4 +52,12 @@ Authenticated routes use `Authorization: Bearer <token>`. Errors are `{"detail":
 `over` is zero-based (ball `12.3` → `over: 12`, `ball: 3`). Bucket scoring: exact 10, adjacent 3, otherwise 0.
 
 ## Trade-offs
-Filled in as phases land (hosting, AI quotas, retention).
+| Choice | Trade-off |
+|---|---|
+| Tables in schema `krikbuzz`, not `public` | Hosted Postgres providers may auto-expose `public` over an HTTP API; a private schema keeps password hashes off it |
+| Direct (session) DB endpoint required; pooled `-pooler`/6543 URLs rejected at startup | Transaction poolers share sessions between clients, breaking `search_path`, advisory locks and prepared statements (observed on Neon during Phase 2) |
+| `search_path` set by an autocommitted `SET` on connect | Startup parameters are dropped by Neon's proxy, and a `SET` inside a transaction is undone by rollback |
+| TLS with full certificate + hostname verification for remote DBs | Slightly stricter than `sslmode=require`; blocks man-in-the-middle |
+| Role read from DB on every request (not trusted from JWT) | One indexed lookup per request; demotions apply instantly |
+| Argon2id 19 MiB / t=2 / p=1, hashed in a thread pool | OWASP baseline; low memory for small containers; never blocks the event loop |
+| Signup returns 201 | HTTP-correct for resource creation; login returns 200 |

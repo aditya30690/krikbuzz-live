@@ -19,9 +19,15 @@ class Settings(BaseSettings):
 
     # Persistence and messaging (used from Phase 2 / Phase 4)
     database_url: str = ""
+    # Tables live in a dedicated schema, NOT "public": Supabase exposes "public"
+    # through its auto-generated Data API, which must never see password hashes.
+    database_schema: str = "krikbuzz"
+    # Small pools: Supabase's session pooler allows ~15 connections across both instances.
+    db_pool_size: int = 4
+    db_max_overflow: int = 2
     redis_url: str = ""
 
-    # Auth (used from Phase 2)
+    # Auth
     jwt_secret: str = ""
     jwt_ttl_minutes: int = 1440
     admin_email: str = ""

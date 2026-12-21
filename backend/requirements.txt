@@ -1,4 +1,9 @@
-# Runtime dependencies (pinned minimum versions; later phases add DB/Redis/auth libs)
-fastapi>=0.115
-uvicorn[standard]>=0.32
-pydantic-settings>=2.6
+# Runtime dependencies, pinned exactly for reproducible builds.
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+pydantic-settings==2.16.4
+SQLAlchemy[asyncio]==2.1.10
+asyncpg==0.32.0
+alembic==1.20.1
+argon2-cffi==25.1.0
+PyJWT==2.15.1
