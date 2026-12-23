@@ -53,10 +53,15 @@ class Simulator:
         self.maker = maker
         self.match_id = match_id
         self.interval = interval
+        self.db_seconds = 0.0
         self.me = f"{instance_id}:{uuid.uuid4().hex[:8]}"
         self.listeners: list[Listener] = []
         self.is_leader = False
         self._task: asyncio.Task | None = None
+        # Listeners (bus publish, leaderboard push, alerts) run on one ordered worker so a slow
+        # Redis/DB call after the commit never delays the next delivery.
+        self._outbox: asyncio.Queue[tuple[dict, asyncio.Future | None]] | None = None
+        self._outbox_task: asyncio.Task | None = None
         # Development only: when this returns True the loop makes no DB calls at all,
         # letting serverless Postgres suspend while nobody is watching.
         self.should_pause: Callable[[], bool] | None = None
@@ -110,9 +115,12 @@ class Simulator:
         self.is_leader = False
 
     # ------------------------------------------------------------------ one delivery
-    async def bowl(self, forced: str | None = None, as_leader: bool = False) -> dict | None:
+    async def bowl(
+        self, forced: str | None = None, as_leader: bool = False, wait_listeners: bool = True
+    ) -> dict | None:
         """Bowl one delivery atomically. With as_leader=True the lease is verified and renewed
         in the same transaction; returns None if this instance is no longer the leader."""
+        t_db = time.perf_counter()
         async with self.maker() as db:
             async with db.begin():
                 res = (
@@ -185,22 +193,46 @@ class Simulator:
                 state_json = st.to_json()
                 row.state = state_json
                 row.updated_at = func.now()
+            self.db_seconds = time.perf_counter() - t_db
             msg["ts"] = int(time.time() * 1000)  # committed: the ball is now official
             self.snapshot = (state_json, seq)  # look-ahead input for the commentary planner
             if settled is not None:
                 msg["overSummary"] = settled
+        await self._dispatch(msg, wait_listeners)
+        return msg
+
+    async def _notify(self, msg: dict) -> None:
         for fn in self.listeners:
             try:
                 await fn(msg)
             except Exception:  # listeners must never break the feed
                 log.exception("ball listener failed")
-        return msg
+
+    async def _dispatch(self, msg: dict, wait: bool) -> None:
+        if self._outbox is None:  # no worker (tests, tools): run inline
+            await self._notify(msg)
+            return
+        fut = asyncio.get_running_loop().create_future() if wait else None
+        self._outbox.put_nowait((msg, fut))  # one queue: delivery order == seq order
+        if fut is not None:
+            await fut
+
+    async def _deliver(self) -> None:
+        assert self._outbox is not None
+        while True:
+            msg, fut = await self._outbox.get()
+            try:
+                await self._notify(msg)
+            finally:
+                if fut is not None and not fut.done():
+                    fut.set_result(None)
 
     # ------------------------------------------------------------------ loop
     async def run(self) -> None:
         await self.ensure_match()
         loop = asyncio.get_running_loop()
         next_t = loop.time()
+        lag = 0.0
         while True:
             if self.should_pause is not None and self.should_pause():
                 await asyncio.sleep(1.0)
@@ -211,7 +243,18 @@ class Simulator:
                     await asyncio.sleep(1.0)  # standby: retry; takeover within lease + 1 s
                     next_t = loop.time()
                     continue
-                if await self.bowl(as_leader=True) is None:
+                t0 = loop.time()
+                bowled = await self.bowl(as_leader=True, wait_listeners=False)
+                took = loop.time() - t0
+                if took > self.interval * 0.6 or lag > 0.25:  # cadence early warning
+                    log.warning(
+                        "slow tick: %.2f s (db %.2f s, loop lag %.2f s, interval %.1f s)",
+                        took,
+                        self.db_seconds,
+                        lag,
+                        self.interval,
+                    )
+                if bowled is None:
                     log.warning("lost simulator lease; standing by")
                     continue
             except asyncio.CancelledError:
@@ -226,8 +269,11 @@ class Simulator:
             if next_t < now - self.interval:  # far behind (e.g. DB stall): resync, no burst
                 next_t = now
             await asyncio.sleep(max(0.0, next_t - now))
+            lag = max(0.0, loop.time() - next_t)  # how late the loop woke us (event-loop stalls)
 
     def start(self) -> None:
+        self._outbox = asyncio.Queue()
+        self._outbox_task = asyncio.create_task(self._deliver(), name=f"outbox:{self.match_id}")
         self._task = asyncio.create_task(self.run(), name=f"simulator:{self.match_id}")
 
     async def stop(self) -> None:
@@ -239,6 +285,13 @@ class Simulator:
                 pass
             except Exception:
                 log.exception("simulator task ended with an error")
+        if self._outbox_task:
+            self._outbox_task.cancel()
+            q, self._outbox, self._outbox_task = self._outbox, None, None
+            while q is not None and not q.empty():  # never leave a waiting caller hanging
+                _, fut = q.get_nowait()
+                if fut is not None and not fut.done():
+                    fut.set_result(None)
         if self.is_leader:
             try:
                 await self.release()  # immediate hand-over on deploy/restart

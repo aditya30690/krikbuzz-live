@@ -70,17 +70,29 @@ body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
+.page {
+  position: relative;
+}
 .page::before {
-  /* soft team-coloured light, fixed behind the app */
+  /* Stadium atmosphere at the top of every page: floodlit stands fading into team-coloured
+     light. Scrolls with the page (a fixed layer forced repaints under blurred UI). */
   content: '';
-  position: fixed;
-  inset: 0;
+  position: absolute;
+  inset: 0 0 auto;
+  height: min(720px, 90vh);
   z-index: -1;
   pointer-events: none;
   background:
     radial-gradient(60vmax 40vmax at -10% -10%, color-mix(in srgb, var(--mon) 16%, transparent), transparent 70%),
     radial-gradient(50vmax 36vmax at 110% -5%, color-mix(in srgb, var(--thr) 16%, transparent), transparent 70%),
-    radial-gradient(50vmax 30vmax at 50% 110%, color-mix(in srgb, var(--red) 8%, transparent), transparent 70%);
+    radial-gradient(50vmax 30vmax at 50% 110%, color-mix(in srgb, var(--red) 8%, transparent), transparent 70%),
+    url(/img/stadium.webp) center 30% / cover no-repeat;
+  opacity: var(--atmo, 0.16);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
+}
+[data-theme='dark'] .page::before {
+  --atmo: 0.28;
 }
 img {
   max-width: 100%;
@@ -418,9 +430,9 @@ a {
 .topbar.solid {
   position: sticky;
   top: 0;
-  background: color-mix(in srgb, var(--bg) 90%, transparent);
-  backdrop-filter: blur(16px) saturate(1.5);
-  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  /* Solid, not a backdrop blur: a blur over the fixed page light re-renders every frame
+     anything inside animates (measured: 435 ms of long tasks per 8 s at 4x CPU). */
+  background: color-mix(in srgb, var(--bg) 96%, transparent);
   border-bottom: 1px solid var(--line);
 }
 .brand {
@@ -474,9 +486,33 @@ a {
   background: var(--fg-3);
   flex: none;
 }
+.status-dot i {
+  position: relative;
+}
 .status-dot[data-s='live'] i {
   background: #e0334f;
-  animation: pulse 1.8s infinite;
+}
+/* Pulse ring on its own layer: transform + opacity only, so it never repaints the page
+   (an animated box-shadow repainted every frame, also under the header's blur). */
+.status-dot[data-s='live'] i::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: #e0334f;
+  animation: ring 1.8s ease-out 3; /* a few pulses when it goes live, then a steady dot */
+  will-change: transform, opacity;
+}
+@keyframes ring {
+  from {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  70%,
+  to {
+    transform: scale(3);
+    opacity: 0;
+  }
 }
 .status-dot[data-s='reconnecting'] i,
 .status-dot[data-s='connecting'] i {
@@ -558,9 +594,7 @@ a {
   display: flex;
   padding: 5px;
   border-radius: 22px;
-  background: var(--glass);
-  backdrop-filter: blur(18px) saturate(1.6);
-  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
 }
@@ -741,8 +775,6 @@ main.wrap {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   font: 600 11px/1 var(--mono);
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -1481,14 +1513,30 @@ table.card-table {
   color: var(--fg-2);
 }
 .skeleton {
+  position: relative;
+  overflow: hidden;
   border-radius: 12px;
-  background: linear-gradient(90deg, var(--bg-2) 25%, color-mix(in srgb, var(--bg-2) 50%, var(--panel)) 50%, var(--bg-2) 75%);
-  background-size: 300% 100%;
+  background: var(--bg-2);
+}
+.skeleton::after {
+  /* sweep moved by transform (compositor), not background-position (repaint each frame) */
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--panel) 55%, transparent), transparent);
+  transform: translateX(-100%);
   animation: shimmer 1.4s infinite linear;
+  will-change: transform;
 }
 @keyframes shimmer {
   to {
-    background-position: -150% 0;
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton::after,
+  .status-dot[data-s='live'] i::after {
+    animation: none;
   }
 }
 .banner {
@@ -1805,9 +1853,8 @@ table.card-table {
   gap: 10px;
   padding: 10px 14px;
   border-radius: 99px;
-  background: color-mix(in srgb, var(--panel) 80%, transparent);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
   border: 1px solid var(--line);
-  backdrop-filter: blur(10px);
   font: 600 12px/1 var(--mono);
   letter-spacing: 0.04em;
 }
@@ -2584,10 +2631,8 @@ details.summary[open] > summary::after {
   padding: 12px 14px;
   max-width: 460px;
   border-radius: 16px;
-  background: rgba(8, 12, 24, 0.55);
+  background: rgba(8, 12, 24, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   position: relative;
   z-index: 1;
 }
@@ -2677,4 +2722,426 @@ details.summary[open] > summary::after {
 }
 .aerial-copy .live-chip {
   background: rgba(10, 14, 26, 0.72);
+}
+
+/* ---------------------------------------------------------------- phase 9 page upgrades */
+.glass-chip.demo {
+  background: rgba(242, 154, 31, 0.22);
+  border-color: rgba(242, 154, 31, 0.5);
+}
+.lock {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+.lock-bar {
+  height: 6px;
+  border-radius: 99px;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+.lock-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--mon), var(--thr), var(--red));
+  transition: width 0.6s var(--ease);
+}
+.rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 13px;
+}
+.rules b {
+  font: 800 15px/1 var(--display);
+  color: var(--thr);
+}
+.small {
+  font-size: 12px;
+}
+.podium {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 8px;
+}
+.podium li {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 12px 6px 0;
+  border-radius: 16px 16px 6px 6px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--pc) 22%, var(--panel)), var(--panel-2));
+  border: 1px solid color-mix(in srgb, var(--pc) 40%, var(--line));
+  min-width: 0;
+}
+.podium li[data-r='1'] {
+  --pc: #e9b54c;
+  min-height: 150px;
+}
+.podium li[data-r='2'] {
+  --pc: #a9b4c4;
+  min-height: 126px;
+}
+.podium li[data-r='3'] {
+  --pc: #c98a4b;
+  min-height: 110px;
+}
+.podium li.me {
+  outline: 2px solid var(--blue);
+}
+.podium .nm {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 13px;
+}
+.podium b {
+  font: 800 20px/1 var(--display);
+}
+.podium i {
+  font: 800 28px/1.1 var(--display);
+  font-style: normal;
+  color: var(--pc);
+}
+.msg-row {
+  position: relative;
+}
+.reply-btn {
+  align-self: center;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  cursor: pointer;
+  font-size: 16px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 50%;
+  opacity: 0.5;
+}
+.reply-btn:hover,
+.reply-btn:focus-visible {
+  opacity: 1;
+  background: var(--bg-2);
+}
+.jump-latest {
+  justify-self: center;
+  margin: -46px 0 8px;
+  position: relative;
+  z-index: 2;
+  border: 0;
+  border-radius: 99px;
+  padding: 8px 14px;
+  background: var(--blue);
+  color: #fff;
+  font: 600 12px/1 var(--mono);
+  cursor: pointer;
+  box-shadow: 0 8px 20px -8px rgba(0, 0, 0, 0.5);
+}
+.emoji-bar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.emoji-bar button {
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 99px;
+  min-width: 36px;
+  min-height: 32px;
+  cursor: pointer;
+  font-size: 16px;
+}
+.emoji-bar button:hover {
+  border-color: var(--line-2);
+  transform: translateY(-1px);
+}
+.ask-cats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+.ask-cat {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+.ask-cat .pill {
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-size: 13.5px;
+  line-height: 1.3;
+  font-family: inherit;
+  min-height: 40px;
+}
+.copy-btn {
+  margin-left: 6px;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--fg-2);
+  border-radius: 99px;
+  padding: 2px 8px;
+  font: 600 10px/1.4 var(--mono);
+  cursor: pointer;
+}
+@media (max-width: 600px) {
+  /* compact empty state: one question per category as chips, no nested scrolling */
+  .state:has(.ask-cats) > p,
+  .ask-cat > span,
+  .ask-cat .pill:nth-of-type(n + 2) {
+    display: none;
+  }
+  .ask-cats {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+  }
+  .ask-cat {
+    display: contents;
+  }
+  .ask-cat .pill {
+    min-height: 34px;
+    padding-block: 6px;
+  }
+  .state:has(.ask-cats) {
+    gap: 8px;
+    padding-block: 4px;
+  }
+}
+
+/* ---------------------------------------------------------------- full-screen celebrations
+   A 1.8 s broadcast takeover. pointer-events: none everywhere; transform/opacity only. */
+.cel-full {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  --c1: #3d5cff;
+  --c2: #9fb2ff;
+  --glow: rgba(61, 92, 255, 0.55);
+  contain: strict;
+}
+.cel-full[data-k='SIX'] {
+  --c1: #d89a2b;
+  --c2: #fbe3a6;
+  --glow: rgba(240, 180, 70, 0.6);
+}
+.cel-full[data-k='WICKET'] {
+  --c1: #c41c33;
+  --c2: #ff9aa6;
+  --glow: rgba(196, 28, 51, 0.6);
+}
+.cel-full canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.cel-tint {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(60% 45% at 50% 50%, var(--glow), transparent 70%),
+    radial-gradient(120% 90% at 50% 50%, transparent 40%, rgba(4, 8, 20, 0.62));
+  will-change: opacity;
+  animation: celfade 1.8s ease both;
+}
+.cel-beams {
+  position: absolute;
+  inset: -40% -20% auto;
+  height: 120%;
+  background:
+    linear-gradient(100deg, transparent 44%, rgba(255, 224, 150, 0.32) 48%, transparent 52%),
+    linear-gradient(80deg, transparent 44%, rgba(255, 224, 150, 0.26) 48%, transparent 52%),
+    linear-gradient(120deg, transparent 46%, rgba(255, 240, 200, 0.2) 49%, transparent 52%);
+  transform-origin: 50% 0;
+  will-change: transform, opacity;
+  animation: celbeams 1.8s ease-out both;
+}
+.cel-word {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  will-change: transform, opacity;
+  animation: celword 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.cel-word b {
+  position: relative;
+  display: block;
+  font: 900 clamp(64px, 17vw, 210px) / 0.82 var(--display);
+  font-stretch: 125%;
+  letter-spacing: -0.02em;
+  font-style: italic;
+  color: #fff;
+  background: linear-gradient(180deg, #fff 0%, #fff 38%, var(--c2) 62%, var(--c1) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.cel-word b::before {
+  /* extruded depth under the gradient face: stacked text-shadows (rastered once) read as a
+     solid 3D letterform; cheaper than filter: drop-shadow on text this large */
+  content: attr(data-t);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  -webkit-text-fill-color: var(--c1);
+  text-shadow:
+    0 2px 0 var(--c1),
+    0 4px 0 color-mix(in srgb, var(--c1) 80%, #000),
+    0 6px 0 color-mix(in srgb, var(--c1) 65%, #000),
+    0 8px 0 color-mix(in srgb, var(--c1) 50%, #000),
+    0 22px 36px rgba(0, 0, 0, 0.5);
+}
+.cel-word span {
+  font: 700 clamp(11px, 1.6vw, 15px) / 1.3 var(--mono);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #fff;
+  padding: 8px 16px;
+  background: linear-gradient(90deg, transparent, var(--c1) 18%, var(--c1) 82%, transparent);
+  max-width: 92vw;
+  text-align: center;
+}
+.cel-stumps {
+  position: absolute;
+  width: clamp(90px, 14vw, 150px);
+  bottom: 12%;
+  left: 50%;
+  margin-left: calc(clamp(90px, 14vw, 150px) / -2);
+  overflow: visible;
+  animation: celfade 1.8s ease both;
+}
+.cel-stumps .st {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.cel-stumps .s2 {
+  animation: stumpback 1.6s 0.12s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.cel-stumps .s1 {
+  animation: stumpl 1.6s 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.cel-stumps .s3 {
+  animation: stumpr 1.6s 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.cel-stumps .bail {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+}
+.cel-stumps .b1 {
+  animation: baill 1.3s 0.1s cubic-bezier(0.15, 0.7, 0.4, 1) both;
+}
+.cel-stumps .b2 {
+  animation: bailr 1.3s 0.1s cubic-bezier(0.15, 0.7, 0.4, 1) both;
+}
+@keyframes celfade {
+  0% {
+    opacity: 0;
+  }
+  14%,
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes celbeams {
+  0% {
+    opacity: 0;
+    transform: scaleY(0.6) rotate(-4deg);
+  }
+  25%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(1) rotate(4deg);
+  }
+}
+@keyframes celword {
+  0% {
+    opacity: 0;
+    transform: translateY(6vh) scale(0.72);
+  }
+  16% {
+    opacity: 1;
+    transform: translateY(0) scale(1.04);
+  }
+  26%,
+  80% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-3vh) scale(1.08);
+  }
+}
+@keyframes stumpback {
+  to {
+    transform: rotate(-24deg) translateY(4px);
+  }
+}
+@keyframes stumpl {
+  to {
+    transform: rotate(-9deg);
+  }
+}
+@keyframes stumpr {
+  to {
+    transform: rotate(7deg);
+  }
+}
+@keyframes baill {
+  40% {
+    transform: translate(-30px, -70px) rotate(-200deg);
+  }
+  to {
+    transform: translate(-56px, 110px) rotate(-420deg);
+    opacity: 0.2;
+  }
+}
+@keyframes bailr {
+  40% {
+    transform: translate(36px, -90px) rotate(240deg);
+  }
+  to {
+    transform: translate(70px, 110px) rotate(480deg);
+    opacity: 0.2;
+  }
+}
+.cel-full.reduced .cel-word,
+.cel-full.reduced .cel-beams,
+.cel-full.reduced .cel-stumps * {
+  animation: none;
+}
+.cel-full.reduced {
+  animation: celfade 1.8s linear both;
 }

@@ -75,9 +75,8 @@ async def lifespan(app: FastAPI):
         )
         await sim.ensure_match()
 
-        async def publish(msg: dict) -> None:
-            await bus.publish(dumps(msg))
-            if "overSummary" in msg:  # an over was settled: push the fresh leaderboard
+        async def push_board(msg: dict) -> None:
+            try:
                 async with app.state.sessionmaker() as db:
                     board = await leaderboard(db, msg["matchId"], limit=10)
                 await bus.publish(
@@ -90,6 +89,15 @@ async def lifespan(app: FastAPI):
                         }
                     )
                 )
+            except Exception:
+                log.exception("leaderboard push failed")
+
+        async def publish(msg: dict) -> None:
+            await bus.publish(dumps(msg))  # ordered: balls leave in seq order
+            if "overSummary" in msg:  # an over was settled: push the fresh leaderboard
+                t = asyncio.create_task(push_board(msg), name="leaderboard")  # off the hot path
+                tasks.add(t)
+                t.add_done_callback(tasks.discard)
 
         sim.listeners.append(publish)
 

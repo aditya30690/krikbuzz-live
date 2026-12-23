@@ -70,6 +70,7 @@ for (const s of plan) {
   await send('Network.enable')
   await send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
   await send('Emulation.setDeviceMetricsOverride', { width: s.w, height: s.h, deviceScaleFactor: 1, mobile: !!s.mobile })
+  await send('Emulation.setCPUThrottlingRate', { rate: s.cpu ?? 1 }) // plan option "cpu": 4 = Lighthouse mobile
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: s.reduced ? 'reduce' : 'no-preference' }, { name: 'prefers-color-scheme', value: s.scheme ?? 'light' }] })
   await send('Page.navigate', { url: base + '/favicon.svg' })
   await sleep(400)
@@ -81,6 +82,12 @@ for (const s of plan) {
   await send('Page.navigate', { url: base + s.path })
   await sleep(s.wait ?? 2500)
   if (s.eval) await evaluate(s.eval)
+  // until: poll a JS condition (every 100 ms, up to untilMs) and shoot after `after` ms
+  if (s.until) {
+    const end = Date.now() + (s.untilMs ?? 60000)
+    while (Date.now() < end && !(await evaluate(s.until))) await sleep(100)
+    await sleep(s.after ?? 0)
+  }
   for (const [k, f] of (s.scroll ?? [null]).entries()) {
     if (f !== null) {
       await evaluate(`(() => { const w = document.querySelector('.stage-wrap'); const max = w ? w.offsetHeight - innerHeight : document.body.scrollHeight - innerHeight; scrollTo(0, max * ${f}); })()`)
@@ -98,7 +105,7 @@ for (const s of plan) {
       if (document.documentElement.scrollWidth > W + 1) out.push('page scrolls horizontally: ' + document.documentElement.scrollWidth + ' > ' + W)
       for (const el of document.querySelectorAll('body *')) {
         const r = el.getBoundingClientRect(), cs = getComputedStyle(el)
-        if (!r.width || cs.visibility === 'hidden' || cs.position === 'fixed' || el.closest('.stage,.table-wrap,.tabs,.chips,.celebrate,.over-select,svg')) continue
+        if (!r.width || cs.visibility === 'hidden' || cs.position === 'fixed' || el.closest('.stage,.table-wrap,.tabs,.chips,.celebrate,.cel-full,.over-select,svg')) continue
         if (r.right > W + 1 || r.left < -1) out.push((el.className || el.tagName) + ' x ' + Math.round(r.left) + '..' + Math.round(r.right))
         if (out.length > 6) break
       }

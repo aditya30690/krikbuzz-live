@@ -48,6 +48,51 @@ export function usePredictions() {
 }
 
 const BUCKET_COLORS: Record<Bucket, string> = { '0-5': 'var(--mon)', '6-10': 'var(--thr)', '11+': 'var(--red)' }
+const BUCKET_HINT: Record<Bucket, string> = { '0-5': 'Tight over', '6-10': 'Par over', '11+': 'Big over' }
+
+// Live lock countdown: an over locks when its first ball is bowled. Legal balls still to come
+// before it (from the feed) x the 2.5 s delivery interval.
+function LockCountdown({ over, innings, last }: { over: number; innings: number; last: { innings: number; score: { legalBalls: number } } | null }) {
+  if (!last || last.innings !== innings) return <span className="mono muted small">Opens with the new innings</span>
+  const left = Math.max(0, over * 6 - last.score.legalBalls)
+  const pct = Math.max(0, Math.min(100, 100 - (left / 30) * 100))
+  return (
+    <div className="lock" aria-live="polite">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <span className="mono small">{left ? `Locks in ${left} ball${left > 1 ? 's' : ''}` : 'Locking now'}</span>
+        <span className="mono small muted">≈ {Math.round(left * 2.5)} s</span>
+      </div>
+      <div className="lock-bar">
+        <i style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  )
+}
+
+function MyAccuracy({ items }: { items: Prediction[] }) {
+  const settled = items.filter((p) => p.status === 'settled')
+  const exact = settled.filter((p) => p.points === 10).length
+  const near = settled.filter((p) => p.points === 3).length
+  const pts = settled.reduce((n, p) => n + (p.points ?? 0), 0)
+  return (
+    <div className="kv-row">
+      <div>
+        <span>Points</span>
+        <b>{pts}</b>
+      </div>
+      <div>
+        <span>Exact · near</span>
+        <b>
+          {exact} · {near}
+        </b>
+      </div>
+      <div>
+        <span>Accuracy</span>
+        <b>{settled.length ? `${Math.round((exact / settled.length) * 100)}%` : '—'}</b>
+      </div>
+    </div>
+  )
+}
 
 export function PredictPanel() {
   const { user } = useAuth()
@@ -112,20 +157,30 @@ export function PredictPanel() {
             {BUCKETS.map((b) => (
               <button type="button" key={b} role="radio" aria-checked={bucket === b} className="bucket" style={{ ['--bk' as string]: BUCKET_COLORS[b] }} onClick={() => setBucket(b)}>
                 <b>{b}</b>
-                <span className="mono" style={{ opacity: 0.7 }}>
-                  runs
+                <span className="mono" style={{ opacity: 0.75 }}>
+                  {BUCKET_HINT[b]}
                 </span>
               </button>
             ))}
           </div>
         </fieldset>
+        {open && chosen != null ? <LockCountdown over={chosen} innings={open.innings} last={open.nextGame ? null : last} /> : null}
         <button className="pill brand" disabled={!open || !bucket || busy || chosen == null || already(chosen) || !online} style={{ width: '100%' }}>
           {busy ? 'Locking in…' : 'Lock prediction'} <span className="arrow">→</span>
         </button>
         {!online ? <p className="hint" style={{ margin: 0 }}>Offline: predictions open again when you reconnect.</p> : null}
-        <p id="predict-rules" className="muted" style={{ margin: 0, fontSize: 13 }}>
-          One prediction per over, accepted until its first ball. Exact bucket 10 points, next bucket 3, otherwise 0.
-        </p>
+        <div id="predict-rules" className="rules">
+          <span>
+            <b>+10</b> exact bucket
+          </span>
+          <span>
+            <b>+3</b> next bucket
+          </span>
+          <span>
+            <b>0</b> otherwise
+          </span>
+          <span className="muted">one pick per over · locks at its first ball</span>
+        </div>
         {msg ? (
           <p className={msg.ok ? 'ok-text' : 'error-text'} role={msg.ok ? 'status' : 'alert'}>
             {msg.text}
@@ -143,7 +198,10 @@ export function PredictPanel() {
         ) : !mine.length ? (
           <StateView kind="empty" title="No predictions yet" />
         ) : (
-          <PredictionList items={mine.slice(0, 8)} />
+          <div className="stack">
+            <MyAccuracy items={mine} />
+            <PredictionList items={mine.slice(0, 8)} />
+          </div>
         )}
       </div>
     </div>
@@ -205,8 +263,21 @@ export function Leaderboard({ limit = 10 }: { limit?: number }) {
   if (error) return <StateView kind="error" title="Leaderboard unavailable">{error}</StateView>
   if (!rows) return <div className="skeleton" style={{ height: 200 }} />
   if (!rows.length) return <StateView kind="empty" title="No points yet">Points appear when the first predicted over ends.</StateView>
+  const podium = limit >= 10 && rows.length >= 3 ? rows.slice(0, 3) : []
   return (
     <div className="table-wrap">
+      {podium.length ? (
+        <ol className="podium" aria-label="Top three">
+          {[podium[1], podium[0], podium[2]].map((r) => (
+            <li key={r.userId} data-r={r.rank} className={r.userId === user?.id ? 'me' : undefined}>
+              <Avatar name={r.name} size={r.rank === 1 ? 46 : 38} />
+              <span className="nm">{r.name}</span>
+              <b>{r.points}</b>
+              <i>{r.rank}</i>
+            </li>
+          ))}
+        </ol>
+      ) : null}
       <table className="card-table" aria-label={`Leaderboard, ${players} players`}>
         <thead>
           <tr>
@@ -259,19 +330,34 @@ export function ChatPanel() {
   const [wait, setWait] = useState(0)
   const [busy, setBusy] = useState(false)
   const box = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
   const stick = useRef(true)
+  const [unread, setUnread] = useState(0)
   const online = useOnline()
 
-  const add = useCallback((m: Chat[]) => {
-    setMsgs((prev) => {
-      const seen = new Set((prev ?? []).map((x) => x.id))
-      return [...(prev ?? []), ...m.filter((x) => !seen.has(x.id))].slice(-200)
-    })
+  const seen = useRef(new Set<number>())
+  const loaded = useRef(false)
+  const add = useCallback((m: Chat[], initial = false) => {
+    const fresh = m.filter((x) => !seen.current.has(x.id))
+    fresh.forEach((x) => seen.current.add(x.id))
+    if (initial) loaded.current = true
+    else if (loaded.current && fresh.length && !stick.current) setUnread((n) => n + fresh.length)
+    if (fresh.length || initial) setMsgs((prev) => [...(prev ?? []), ...fresh].slice(-200))
   }, [])
+  const jump = () => {
+    const el = box.current
+    if (el) el.scrollTop = el.scrollHeight
+    stick.current = true
+    setUnread(0)
+  }
+  const reply = (name: string) => {
+    setText((t) => (t.startsWith(`@${name} `) ? t : `@${name} ${t}`).slice(0, 280))
+    input.current?.focus()
+  }
 
   useEffect(() => {
     api<{ messages: Chat[] }>(`/api/matches/${MATCH_ID}/chat?limit=60`)
-      .then((r) => add(r.messages))
+      .then((r) => add(r.messages, true))
       .catch((e: Error) => setError(e.message))
   }, [add])
   useLiveEvent('chat', (e) => add([e as unknown as Chat]))
@@ -295,9 +381,10 @@ export function ChatPanel() {
     setSendErr(null)
     try {
       const r = await api<{ message: Chat }>(`/api/matches/${MATCH_ID}/chat`, { body: { text: t } })
+      stick.current = true
+      setUnread(0)
       add([r.message])
       setText('')
-      stick.current = true
     } catch (err) {
       const a = err as ApiError
       if (a.status === 429) {
@@ -324,6 +411,7 @@ export function ChatPanel() {
         onScroll={(e) => {
           const el = e.currentTarget
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+          if (stick.current) setUnread(0)
         }}
       >
         {error ? (
@@ -342,16 +430,35 @@ export function ChatPanel() {
                 </span>
                 {m.text}
               </div>
+              {user && m.user.id !== user.id ? (
+                <button type="button" className="reply-btn" onClick={() => reply(m.user.name)} aria-label={`Reply to ${m.user.name}`} title="Reply">
+                  ↩
+                </button>
+              ) : null}
             </div>
           ))
         )}
       </div>
+      {unread ? (
+        <button type="button" className="jump-latest" onClick={jump}>
+          ↓ {unread} new message{unread > 1 ? 's' : ''}
+        </button>
+      ) : null}
+      {user ? (
+        <div className="emoji-bar" aria-label="Quick reactions">
+          {['🏏', '🔥', '👏', '😮', '🎯', '💯'].map((e) => (
+            <button key={e} type="button" onClick={() => setText((t) => (t + e).slice(0, 280))} aria-label={`Add ${e}`}>
+              {e}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {user ? (
         <form className="composer" onSubmit={send}>
           <label htmlFor="chat-input" className="sr-only">
             Message
           </label>
-          <input id="chat-input" className="input" value={text} maxLength={280} placeholder="Say something to the stands…" onChange={(e) => setText(e.target.value)} autoComplete="off" />
+          <input id="chat-input" ref={input} className="input" value={text} maxLength={280} placeholder="Say something to the stands…" onChange={(e) => setText(e.target.value)} autoComplete="off" />
           <button className="pill brand" disabled={!text.trim() || busy || wait > 0 || !online} title={online ? undefined : 'Chat needs a connection'}>
             {wait > 0 ? `${wait}s` : online ? 'Send' : 'Offline'}
           </button>
@@ -374,10 +481,47 @@ export function ChatPanel() {
 
 // ------------------------------------------------------------------ ask the match
 type QA = { q: string; a: string | null; error?: string; voice?: boolean }
-const SUGGESTIONS = ["What's the score?", 'Who is the top scorer?', 'What is the required rate?', 'Who has the best bowling figures?', 'How many sixes so far?', 'Which over was the most expensive?']
+const CATEGORIES: [string, string[]][] = [
+  ['Score & chase', ["What's the score?", 'What is the required rate?']],
+  ['Batting', ['Who is the top scorer?', 'How many sixes so far?']],
+  ['Bowling', ['Who has the best bowling figures?', 'Which over was the most expensive?']],
+]
+const SUGGESTIONS = CATEGORIES.flatMap(([, q]) => q)
+const ASK_KEY = 'kb.ask.v1' // this tab's conversation, kept across page changes (session only)
+
+function CopyBtn({ text }: { text: string }) {
+  const [done, setDone] = useState(false)
+  return (
+    <button
+      type="button"
+      className="copy-btn"
+      onClick={() =>
+        navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setDone(true)
+            window.setTimeout(() => setDone(false), 1500)
+          })
+          .catch(() => undefined)
+      }
+      aria-label="Copy answer"
+    >
+      {done ? 'Copied' : 'Copy'}
+    </button>
+  )
+}
 
 export function AskPanel() {
-  const [items, setItems] = useState<QA[]>([])
+  const [items, setItems] = useState<QA[]>(() => {
+    try {
+      return (JSON.parse(sessionStorage.getItem(ASK_KEY) ?? '[]') as QA[]).filter((x) => x.a)
+    } catch {
+      return []
+    }
+  })
+  useEffect(() => {
+    sessionStorage.setItem(ASK_KEY, JSON.stringify(items.filter((x) => x.a).slice(-20)))
+  }, [items])
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [readAloud, setReadAloud] = useState(() => localStorage.getItem('kb.speak') !== 'off')
@@ -446,11 +590,16 @@ export function AskPanel() {
           <div className="state" style={{ margin: 'auto 0' }}>
             <span className="mono">Ask anything about this match</span>
             <p style={{ margin: 0, maxWidth: 380 }}>Answers come only from the recorded deliveries. If the data can’t support an answer, it says so instead of guessing.</p>
-            <div className="suggest" style={{ justifyContent: 'center' }}>
-              {SUGGESTIONS.map((s) => (
-                <button key={s} className="pill sm" onClick={() => ask(s)}>
-                  {s}
-                </button>
+            <div className="ask-cats">
+              {CATEGORIES.map(([cat, qs]) => (
+                <div key={cat} className="ask-cat">
+                  <span className="mono small muted">{cat}</span>
+                  {qs.map((s) => (
+                    <button key={s} className="pill sm" onClick={() => ask(s)}>
+                      {s}
+                    </button>
+                  ))}
+                </div>
               ))}
             </div>
           </div>
@@ -459,7 +608,9 @@ export function AskPanel() {
             <div key={i} style={{ display: 'grid', gap: 8 }}>
               <div className="msg me">{x.q}</div>
               <div className="msg ai">
-                <span className="who">Krikbuzz AI · match data only</span>
+                <span className="who">
+                  Krikbuzz AI · match data only {x.a ? <CopyBtn text={x.a} /> : null}
+                </span>
                 {x.error ? <span className="error-text">{x.error}</span> : x.a ?? <span className="skeleton" style={{ display: 'inline-block', width: 160, height: 12 }} aria-label="Thinking" />}
               </div>
             </div>
@@ -514,7 +665,10 @@ export function AskPanel() {
       </p>
       {items.length ? (
         <div className="suggest" style={{ marginTop: 10 }}>
-          {SUGGESTIONS.slice(0, 3).map((s) => (
+          <button className="pill sm plain" onClick={() => setItems([])} disabled={busy}>
+            Clear
+          </button>
+          {SUGGESTIONS.filter((s) => !items.some((x) => x.q === s)).slice(0, 3).map((s) => (
             <button key={s} className="pill sm" onClick={() => ask(s)} disabled={busy}>
               {s}
             </button>

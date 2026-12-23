@@ -907,7 +907,7 @@ export function ProfilePage() {
             <div className="setting">
               <div>
                 <div style={{ fontWeight: 600 }}>Scoreboard celebrations</div>
-                <div className="hint">FOUR, SIX and WICKET in the Live Arena · at most one every 13 s</div>
+                <div className="hint">FOUR, SIX and WICKET in the Live Arena · Full is full-screen, Minimal stays in the scoreboard · at most one every 15 s</div>
               </div>
               <div role="radiogroup" aria-label="Scoreboard celebrations" className="tabs">
                 {FX_LEVELS.map((l) => (

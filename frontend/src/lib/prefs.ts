@@ -1,4 +1,5 @@
-// Celebration level: 'full' (band + particles), 'minimal' (short band, the default) or 'off'.
+// Celebration level: 'full' (full-screen broadcast moment, the default), 'minimal' (short band in
+// the scoreboard) or 'off'.
 // Stored per device, and in the account when signed in (prefs.celebrations = on/off,
 // prefs.celebrationsFull = full/minimal), so the API keeps its boolean-only prefs.
 import { useCallback, useSyncExternalStore } from 'react'
@@ -11,7 +12,7 @@ const KEY = 'kb.fx'
 const listeners = new Set<() => void>()
 const read = (): FxLevel => {
   const v = localStorage.getItem(KEY)
-  return v === 'off' || v === 'full' ? v : 'minimal' // legacy 'on' and unset -> minimal
+  return v === 'off' || v === 'minimal' ? v : 'full' // legacy 'on' and unset -> full
 }
 
 export function useCelebrations() {
@@ -21,7 +22,7 @@ export function useCelebrations() {
     return () => listeners.delete(fn)
   }, read)
   const p = user?.prefs
-  const level: FxLevel = p && p.celebrations !== undefined ? (p.celebrations ? (p.celebrationsFull ? 'full' : 'minimal') : 'off') : local
+  const level: FxLevel = p && p.celebrations !== undefined ? (p.celebrations ? (p.celebrationsFull === false ? 'minimal' : 'full') : 'off') : local
   const set = useCallback(
     (v: FxLevel) => {
       localStorage.setItem(KEY, v)

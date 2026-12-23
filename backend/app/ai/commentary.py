@@ -26,7 +26,7 @@ from app.cricket.views import ball_json
 
 log = logging.getLogger("krikbuzz.commentary")
 
-BATCH = 90  # deliveries per LLM call (~3.75 minutes of play; ~384 calls/day)
+BATCH = 120  # deliveries per LLM call (~5 minutes of play; ~288 calls/day; ~5.9K tokens < 8K TPM)
 LOW_WATER = 40  # refill when fewer than this many future balls have lines
 MAX_LEN = 160
 
@@ -263,7 +263,7 @@ class CommentaryService:
             "commentary",
             SYSTEM,
             "\n".join(ball_line(b) for b in todo.values()),
-            max_tokens=4500,
+            max_tokens=6000,
             budget=30,
         )
         lines = parse_batch(reply.text, todo)

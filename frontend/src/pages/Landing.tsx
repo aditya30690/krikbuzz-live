@@ -31,14 +31,28 @@ export default function Landing() {
   const [scene, setScene] = useState(0)
   const [gl, setGl] = useState<'pending' | 'ok' | 'none'>('pending')
   const [posterGone, setPosterGone] = useState(false)
+  const [life, setLife] = useState(0)
 
   const ref = (k: string) => (el: HTMLElement | null) => {
     els.current[k] = el
   }
 
-  // 3D: loaded on demand (code-split), quality chosen for the device.
+  // 3D: loaded on demand (code-split), quality chosen for the device. Leaving the page releases
+  // the WebGL context and textures at once (pagehide), instead of whenever the browser tears the
+  // document down: back-to-back visits otherwise stacked stadiums in GPU memory and crashed the
+  // tab. A page restored from the back/forward cache rebuilds the scene.
   useEffect(() => {
     let disposed = false
+    const onHide = () => {
+      exp.current?.dispose()
+      exp.current = null
+      setGl('pending')
+    }
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setLife((n) => n + 1)
+    }
+    addEventListener('pagehide', onHide)
+    addEventListener('pageshow', onShow)
     import('../three/experience')
       .then(async (m) => {
         if (disposed) return
@@ -52,10 +66,12 @@ export default function Landing() {
       .catch(() => setGl('none'))
     return () => {
       disposed = true
+      removeEventListener('pagehide', onHide)
+      removeEventListener('pageshow', onShow)
       exp.current?.dispose()
       exp.current = null
     }
-  }, [reduced])
+  }, [reduced, life])
 
   // Scroll timeline: one progress value drives the camera and every DOM layer.
   // Layout effect: the layers get their first state before the first paint (no finale flash).

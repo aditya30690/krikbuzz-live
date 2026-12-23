@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import { ballChip, game, oversStr, rate, type Ball, type Innings } from '../lib/cricket'
 import { MATCH_ID, useLive, useLiveEvent } from '../lib/live'
@@ -99,6 +100,9 @@ export function Scoreboard({ compact = false }: { compact?: boolean }) {
             <span className="glass-chip">
               Game {last.game} · Inns {last.innings}
             </span>
+            <span className="glass-chip demo" title="Fictional teams, simulated ball by ball around the clock">
+              Simulated demo
+            </span>
             {last.freeHit ? <span className="glass-chip gold">Free hit</span> : null}
             {pulse ? (
               <span className="glass-chip fx-pulse" data-k={pulse.event} key={pulse.seq} role="status">
@@ -110,7 +114,7 @@ export function Scoreboard({ compact = false }: { compact?: boolean }) {
             <button
               className="glass-btn"
               onClick={() => setFxLevel(FX_LEVELS[(FX_LEVELS.indexOf(fxLevel) + 1) % FX_LEVELS.length])}
-              title="Celebrations for FOUR, SIX and WICKET: full, minimal or off"
+              title="Celebrations for FOUR, SIX and WICKET: full-screen, in the scoreboard, or off"
               aria-label={`Celebrations: ${fxLevel}. Change`}
             >
               <Icon name="spark" size={14} /> Effects {fxLevel}
@@ -604,19 +608,20 @@ export function Summaries() {
   )
 }
 
-// ------------------------------------------------------------------ celebrations (inside the scoreboard)
+// ------------------------------------------------------------------ celebrations
 const FX = {
   SIX: { bg: 'linear-gradient(100deg,#b9781c,#e9b54c 60%,#f6d58a)', word: 'SIX', particles: ['#f3d27a', '#ffffff', '#e9b54c', '#f28c1b', '#2dd4bf'] },
   FOUR: { bg: 'linear-gradient(100deg,#1a33c9,#3d5cff 60%,#7d93ff)', word: 'FOUR', particles: ['#ffffff', '#9fb2ff', '#3d5cff'] },
   WICKET: { bg: 'linear-gradient(100deg,#7d0c16,#c41c33 60%,#ef4b62)', word: 'WICKET', particles: ['#ffffff', '#ff8a8a', '#e0334f', '#f1e4d2'] },
 } as const
 
-// One controller for every scoreboard: a celebration plays only for a ball that is new to this
-// tab (seq beyond the last one handled, kept across refreshes), and at most once per COOLDOWN.
-// Inside the cooldown the moment shows as a compact chip instead; a wicket chip outranks a
-// boundary chip. Live-only gating (no history, no replay after reconnect) is in live.tsx.
-const COOLDOWN = 13_000
-const DURATION: Record<Exclude<FxLevel, 'off'>, number> = { full: 1400, minimal: 1100 }
+// One controller, used only by the main Live Arena scoreboard. A celebration plays only for a
+// ball that is new to this tab (seq beyond the last one handled, kept across refreshes), only
+// while the feed is live (live.tsx drops history, replays and reconnect catch-up) and the tab is
+// visible, and at most once per COOLDOWN. Inside the cooldown the moment shows as a compact
+// scoreboard chip; a wicket chip is never replaced by a boundary chip.
+const COOLDOWN = 15_000
+const DURATION: Record<Exclude<FxLevel, 'off'>, number> = { full: 1800, minimal: 1100 }
 const SEQ_KEY = 'kb.fx.seq'
 let handled = Number(sessionStorage.getItem(SEQ_KEY) ?? 0) || 0
 let lastMajor = 0
@@ -638,6 +643,7 @@ function useCelebration(level: FxLevel) {
     if (!fx?.event || level === 'off' || fx.seq <= handled) return
     handled = fx.seq
     sessionStorage.setItem(SEQ_KEY, String(fx.seq))
+    if (document.hidden) return
     const now = Date.now()
     const t = timers.current
     if (now - lastMajor >= COOLDOWN) {
@@ -659,62 +665,111 @@ function useCelebration(level: FxLevel) {
   return { show, pulse }
 }
 
-function Celebration({ ball: show, level }: { ball: Ball; level: 'full' | 'minimal' }) {
-  const reduced = useReducedMotion()
+// Ball flight drawn on one canvas: a seam-lit ball with a fading motion trail. FOUR skims low
+// along the turf to the rope, SIX climbs on a parabola into the lights; WICKET has no ball.
+function useBallFlight(ev: string, on: boolean) {
   const canvas = useRef<HTMLCanvasElement>(null)
-
   useEffect(() => {
     const c = canvas.current
-    if (!show.event || reduced || level !== 'full' || !c) return
+    if (!on || !c || ev === 'WICKET') return
     const ctx = c.getContext('2d')
     if (!ctx) return
-    const { width: w, height: h } = c.getBoundingClientRect()
-    const dpr = Math.min(devicePixelRatio, 2)
+    const w = innerWidth
+    const h = innerHeight
+    const dpr = Math.min(devicePixelRatio, w < 700 ? 1.5 : 2)
     c.width = w * dpr
     c.height = h * dpr
     ctx.scale(dpr, dpr)
-    const ev = show.event
-    const cols = FX[ev].particles
-    const ps = Array.from({ length: ev === 'SIX' ? 90 : 60 }, () => {
-      const a = -Math.PI / 2 + (Math.random() - 0.5) * 2.4
-      const v = 3 + Math.random() * (ev === 'SIX' ? 9 : 6)
-      return { x: w * 0.72, y: h * 0.55, vx: Math.cos(a) * v, vy: Math.sin(a) * v, s: 2 + Math.random() * 5, r: Math.random() * 6, c: cols[Math.floor(Math.random() * cols.length)] }
-    })
+    const six = ev === 'SIX'
+    const r = Math.max(9, Math.min(w, h) * 0.022)
+    const path = (t: number) =>
+      six ? { x: w * (0.12 + 0.8 * t), y: h * (0.86 - 1.25 * t + 0.95 * t * t), s: 1 + 0.6 * Math.sin(Math.PI * t) } : { x: w * (0.05 + 0.95 * t), y: h * (0.8 - 0.1 * t) + Math.sin(t * 9) * h * 0.012 * (1 - t), s: 1 }
+    const glow = six ? '255,210,120' : '150,175,255'
     let raf = 0
     const t0 = performance.now()
     const tick = (now: number) => {
-      const t = (now - t0) / 1300
+      const t = Math.min(1, (now - t0) / 1100)
       ctx.clearRect(0, 0, w, h)
-      ctx.globalAlpha = Math.max(0, 1 - t)
-      for (const p of ps) {
-        p.x += p.vx
-        p.y += p.vy
-        p.vy += 0.16
-        p.r += 0.12
-        ctx.fillStyle = p.c
-        ctx.save()
-        ctx.translate(p.x, p.y)
-        ctx.rotate(p.r)
-        if (ev === 'WICKET') ctx.fillRect(-p.s, -1, p.s * 2, 2.5)
-        else ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2)
-        ctx.restore()
+      for (let i = 14; i >= 0; i--) {
+        const k = Math.max(0, t - i * 0.018)
+        const q = path(k)
+        ctx.fillStyle = `rgba(${glow},${(0.32 * (1 - i / 15)).toFixed(3)})`
+        ctx.beginPath()
+        ctx.arc(q.x, q.y, r * q.s * (1 - i / 22), 0, Math.PI * 2)
+        ctx.fill()
       }
+      const q = path(t)
+      const g = ctx.createRadialGradient(q.x - r * 0.35 * q.s, q.y - r * 0.35 * q.s, r * 0.1, q.x, q.y, r * q.s)
+      g.addColorStop(0, '#ff8a7a')
+      g.addColorStop(0.55, '#c0182c')
+      g.addColorStop(1, '#5a0710')
+      ctx.fillStyle = g
+      ctx.beginPath()
+      ctx.arc(q.x, q.y, r * q.s, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.strokeStyle = 'rgba(255,240,220,0.85)'
+      ctx.lineWidth = Math.max(1, r * 0.12)
+      ctx.beginPath()
+      ctx.arc(q.x, q.y, r * q.s * 0.7, -0.9 + t * 14, 0.9 + t * 14)
+      ctx.stroke()
       if (t < 1) raf = requestAnimationFrame(tick)
+      else ctx.clearRect(0, 0, w, h)
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [show, reduced, level])
+  }, [ev, on])
+  return canvas
+}
 
+function Stumps() {
+  return (
+    <svg className="cel-stumps" viewBox="0 0 120 150" aria-hidden="true">
+      <defs>
+        <linearGradient id="stump" x1="0" x2="1">
+          <stop offset="0" stopColor="#c9a46c" />
+          <stop offset="0.45" stopColor="#f6e2bd" />
+          <stop offset="1" stopColor="#9c7a46" />
+        </linearGradient>
+      </defs>
+      <rect className="st s1" x="22" y="30" width="10" height="118" rx="4" fill="url(#stump)" />
+      <rect className="st s2" x="55" y="30" width="10" height="118" rx="4" fill="url(#stump)" />
+      <rect className="st s3" x="88" y="30" width="10" height="118" rx="4" fill="url(#stump)" />
+      <rect className="bail b1" x="24" y="22" width="36" height="7" rx="3.5" fill="#f1d9ae" />
+      <rect className="bail b2" x="60" y="22" width="36" height="7" rx="3.5" fill="#f1d9ae" />
+    </svg>
+  )
+}
+
+function Celebration({ ball: show, level }: { ball: Ball; level: 'full' | 'minimal' }) {
+  const reduced = useReducedMotion()
+  const ev = show.event ?? 'FOUR'
+  const canvas = useBallFlight(ev, !!show.event && level === 'full' && !reduced)
   if (!show.event) return null
   const f = FX[show.event]
   const sub = show.wicket ? `${show.wicket.playerOut.name} · ${show.wicket.kind}` : `${show.batter.name} · off ${show.bowler.name}`
-  return (
-    <div className={`celebrate ${level}${reduced ? ' reduced' : ''}`} role="status" aria-live="polite">
-      {level === 'full' ? <canvas ref={canvas} aria-hidden="true" /> : null}
-      <div className="cel-band" style={{ ['--cel' as string]: f.bg }} key={show.seq}>
-        <b>{f.word}</b>
+  if (level === 'minimal')
+    return (
+      <div className={`celebrate minimal${reduced ? ' reduced' : ''}`} role="status" aria-live="polite">
+        <div className="cel-band" style={{ ['--cel' as string]: f.bg }} key={show.seq}>
+          <b>{f.word}</b>
+          <span>{sub}</span>
+        </div>
+      </div>
+    )
+  // Full: a broadcast takeover over the whole viewport, portalled to <body>. It never takes
+  // input (pointer-events: none), animates only transform and opacity, and leaves the page,
+  // the live score underneath and every control usable while it plays.
+  return createPortal(
+    <div className={`cel-full${reduced ? ' reduced' : ''}`} data-k={show.event} role="status" aria-live="polite" key={show.seq}>
+      <div className="cel-tint" aria-hidden="true" />
+      {show.event === 'SIX' ? <div className="cel-beams" aria-hidden="true" /> : null}
+      <canvas ref={canvas} aria-hidden="true" />
+      {show.event === 'WICKET' ? <Stumps /> : null}
+      <div className="cel-word">
+        <b data-t={f.word}>{f.word}</b>
         <span>{sub}</span>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

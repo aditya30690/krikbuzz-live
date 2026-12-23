@@ -112,10 +112,14 @@ async def test_settlement_exact_adjacent_miss_and_leaderboard(app, client):
             last = await sim.bowl(forced="dot")
         assert last["overSummary"]["runs"] == 0 and last["overSummary"]["bucket"] == "0-5"
         assert last["overSummary"]["settled"] == 3
-        await asyncio.sleep(0.3)
-        kinds = []
-        while not watcher.queue.empty():
-            kinds.append(watcher.queue.get_nowait()[1])
+        # The leaderboard push runs off the delivery hot path: allow it a few seconds.
+        kinds: list[str] = []
+        for _ in range(50):
+            while not watcher.queue.empty():
+                kinds.append(watcher.queue.get_nowait()[1])
+            if any('"type":"leaderboard"' in k for k in kinds):
+                break
+            await asyncio.sleep(0.1)
         assert any('"type":"leaderboard"' in k for k in kinds), "leaderboard not pushed live"
     finally:
         hub.unregister("demo", watcher)
