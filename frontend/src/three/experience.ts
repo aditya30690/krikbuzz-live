@@ -14,6 +14,9 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 const seg = (p: number, a: number, b: number) => clamp01((p - a) / (b - a))
 const ease = (t: number) => t * t * (3 - 2 * t)
+const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+// Hand the main thread back between heavy build steps so scrolling never freezes.
+const breathe = () => new Promise<void>((r) => setTimeout(r, 0))
 
 export async function createExperience(
   host: HTMLElement,
@@ -46,7 +49,9 @@ export async function createExperience(
   ballScene.environmentIntensity = 0.42
   const ballCam = new THREE.PerspectiveCamera(28, 1, 0.1, 100)
 
-  const maps = ballMaps(high ? 2048 : 1024)
+  await breathe()
+  const maps = ballMaps(high ? 1536 : 1024) // the ball never spans more than ~600 px on screen
+  await breathe()
   const leather = new THREE.MeshPhysicalMaterial({
     ...maps,
     bumpScale: 1.8,
@@ -124,6 +129,7 @@ export async function createExperience(
   const moteCloud = new THREE.Points(moteGeo, moteMat)
   ballScene.add(moteCloud)
 
+  await breathe()
   // ------------------------------------------------------------------ stadium scene
   const stadium = new THREE.Scene()
   stadium.fog = new THREE.FogExp2('#070a14', 0.00055)
@@ -161,6 +167,7 @@ export async function createExperience(
   land.rotation.x = -Math.PI / 2
   land.position.y = -0.4
   stadium.add(land)
+  await breathe()
   const ground = new THREE.Mesh(
     new THREE.CircleGeometry(R + 6, 128),
     new THREE.MeshStandardMaterial({ map: groundMap(high ? 2048 : 1024, R + 6), roughness: 0.92 }),
@@ -174,14 +181,67 @@ export async function createExperience(
   pitch.position.y = 0.02
   pitch.receiveShadow = true
   stadium.add(pitch)
-  const stumpMat = new THREE.MeshStandardMaterial({ color: '#f4f1e8', roughness: 0.5 })
-  for (const z of [-10.06, 10.06])
+  // Stumps and bails at both ends; the striker's set (z < 0) is the one the delivery hits.
+  const stumpMat = new THREE.MeshPhysicalMaterial({ color: '#f4efe2', roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.35 })
+  const stumpGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.71, 14)
+  stumpGeo.translate(0, 0.355, 0)
+  const bailGeo = new THREE.CylinderGeometry(0.008, 0.008, 0.11, 8)
+  bailGeo.rotateZ(Math.PI / 2)
+  const strikerStumps: THREE.Mesh[] = []
+  const bails: { m: THREE.Mesh; home: THREE.Vector3; vel: THREE.Vector3; spin: THREE.Vector3 }[] = []
+  for (const z of [-10.06, 10.06]) {
     for (const x of [-0.11, 0, 0.11]) {
-      const s = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.71, 6), stumpMat)
-      s.position.set(x, 0.36, z)
-      s.castShadow = high
-      stadium.add(s)
+      const st = new THREE.Mesh(stumpGeo, stumpMat)
+      st.position.set(x, 0, z)
+      st.castShadow = high
+      stadium.add(st)
+      if (z < 0) strikerStumps.push(st)
     }
+    for (const [i, x] of [-0.055, 0.055].entries()) {
+      const b = new THREE.Mesh(bailGeo, stumpMat)
+      b.position.set(x, 0.722, z)
+      stadium.add(b)
+      if (z < 0) bails.push({ m: b, home: b.position.clone(), vel: v3(i ? 1.1 : -0.9, 3.4 + i * 0.5, -1.8 - i * 0.6), spin: v3(7 + i * 3, 4 - i * 9, 11) })
+    }
+  }
+  // The striker's bat: willow blade with a darker edge and a rubber grip.
+  const batGroup = new THREE.Group()
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.108, 0.56, 0.045), new THREE.MeshStandardMaterial({ color: '#c58c46', roughness: 0.5 }))
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.3, 10), new THREE.MeshStandardMaterial({ color: '#b02a2a', roughness: 0.9 }))
+  handle.position.y = 0.43
+  batGroup.add(blade, handle)
+  // Dropped on the crease after the batter is beaten.
+  batGroup.position.set(0.62, 0.024, -8.75)
+  batGroup.rotation.set(-Math.PI / 2, 0, 0.75)
+  blade.castShadow = handle.castShadow = high
+  stadium.add(batGroup)
+  // The delivery: a red ball scrubbed down the pitch by scroll, with a short glowing trail.
+  const delivery = new THREE.Mesh(new THREE.SphereGeometry(0.036, 24, 16), new THREE.MeshStandardMaterial({ color: '#a3161c', roughness: 0.35 }))
+  delivery.castShadow = high
+  delivery.visible = false
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: sprite, color: '#ffb27a', transparent: true, opacity: 0.8, depthWrite: false, blending: THREE.AdditiveBlending }))
+  halo.scale.setScalar(0.45)
+  delivery.add(halo)
+  stadium.add(delivery)
+  const TRAIL = 14
+  const trailPos = new Float32Array(TRAIL * 3)
+  const trailGeo = new THREE.BufferGeometry()
+  trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3))
+  const trail = new THREE.Points(trailGeo, new THREE.PointsMaterial({ size: 0.16, color: '#ffc58f', transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending, map: sprite }))
+  trail.visible = false
+  stadium.add(trail)
+  const RELEASE = v3(0.28, 2.15, 8.7)
+  const BOUNCE = v3(0.06, 0.036, -3.6)
+  const HIT = v3(0.02, 0.5, -10.04)
+  const ballAt = (u: number, out: THREE.Vector3) => {
+    if (u < 0.62) {
+      const k = u / 0.62
+      return out.set(lerp(RELEASE.x, BOUNCE.x, k), lerp(RELEASE.y, BOUNCE.y, k) + Math.sin(k * Math.PI) * 0.35, lerp(RELEASE.z, BOUNCE.z, k))
+    }
+    const k = (u - 0.62) / 0.38
+    return out.set(lerp(BOUNCE.x, HIT.x, k), lerp(BOUNCE.y, HIT.y, k) + Math.sin(k * Math.PI) * 0.12, lerp(BOUNCE.z, HIT.z, k))
+  }
+  const tmpV = new THREE.Vector3()
 
   const rope = new THREE.Mesh(new THREE.TorusGeometry(R, 0.18, 6, 180), new THREE.MeshStandardMaterial({ color: '#f5f5f5', roughness: 0.6 }))
   rope.rotation.x = Math.PI / 2
@@ -189,7 +249,7 @@ export async function createExperience(
   stadium.add(rope)
   const boardsTex = boardsMap()
   boardsTex.wrapS = THREE.RepeatWrapping
-  boardsTex.repeat.set(3, 1)
+  boardsTex.repeat.set(-3, 1) // seen from inside the ring: mirror so the words read correctly
   const boards = new THREE.Mesh(
     new THREE.CylinderGeometry(R + 4, R + 4, 1.1, 180, 1, true),
     new THREE.MeshBasicMaterial({ map: boardsTex, side: THREE.DoubleSide, toneMapped: false }),
@@ -358,6 +418,8 @@ export async function createExperience(
   const kit = (c: string) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 })
   const bodyGeo = new THREE.CapsuleGeometry(0.3, 1.15, 4, 8)
   const headGeo = new THREE.SphereGeometry(0.17, 10, 8)
+  const players = new THREE.Group()
+  stadium.add(players)
   const person = (x: number, z: number, m: THREE.Material) => {
     const g = new THREE.Group()
     const b = new THREE.Mesh(bodyGeo, m)
@@ -367,7 +429,7 @@ export async function createExperience(
     b.castShadow = h.castShadow = high
     g.add(b, h)
     g.position.set(x, 0, z)
-    stadium.add(g)
+    players.add(g)
   }
   const field = kit('#13a194')
   ;[[0, -12.5], [1.6, -13.2], [3.4, -12.6], [6.5, -10], [24, -4], [22, 9], [10, 28], [-11, 27], [-26, 3], [-22, -44], [30, -48], [0.4, 13.2]].forEach(([x, z]) => person(x, z, field))
@@ -393,6 +455,16 @@ export async function createExperience(
   let width = 0
   let height = 0
   const timer = new THREE.Timer()
+  // Adaptive resolution: drop pixel ratio when frames run long, recover when there is headroom.
+  const maxDpr = Math.min(window.devicePixelRatio, high ? 1.75 : 1.25)
+  let dpr = maxDpr
+  let acc = 0
+  let frames = 0
+  let paused = false
+  const camPos = new THREE.Vector3()
+  const camLook = new THREE.Vector3()
+  const BROADCAST = { pos: v3(0.9, 7.5, 52), look: v3(0, 0.4, -6), fov: 13 }
+  const CLOSE = { pos: v3(1.15, 0.75, -6.4), look: v3(0, 0.4, -10.06), fov: 34 }
 
   const resize = () => {
     const w = canvas.clientWidth
@@ -408,10 +480,28 @@ export async function createExperience(
   }
 
   const frame = (now?: number) => {
+    raf = 0
+    if (paused) return
     raf = requestAnimationFrame(frame)
     resize()
     timer.update(now)
-    const dt = Math.min(timer.getDelta(), 0.05)
+    const raw = timer.getDelta()
+    const dt = Math.min(raw, 0.05)
+    if (raw < 0.25) {
+      acc += raw
+      frames++
+    }
+    if (acc > 1.5) {
+      const avg = acc / frames
+      const next = avg > 0.022 ? Math.max(0.75, dpr - 0.25) : avg < 0.0125 ? Math.min(maxDpr, dpr + 0.25) : dpr
+      if (next !== dpr) {
+        dpr = next
+        renderer.setPixelRatio(dpr)
+        width = 0 // force the drawing buffer to the new size
+        resize()
+      }
+      acc = frames = 0
+    }
     const t = timer.getElapsed()
     p = reduced ? target : p + (target - p) * (1 - Math.exp(-dt * 7))
     const mobile = width < 720
@@ -443,15 +533,55 @@ export async function createExperience(
       renderer.toneMappingExposure = 1.05
       renderer.render(ballScene, ballCam)
     } else {
-      // Aerial top-down that slowly turns and descends into a broadcast angle.
-      const s = ease(seg(p, STADIUM_FROM, 0.86))
+      // Aerial top-down that slowly turns and descends into a broadcast angle, then cuts
+      // behind the bowler's arm: the delivery beats the bat and takes the stumps.
+      const s = ease(seg(p, STADIUM_FROM, 0.8))
       const a = s * 0.9 + (reduced ? 0 : t * 0.015)
-      const d = lerp(4, mobile ? 150 : 122, s)
-      const h = lerp(mobile ? 330 : 255, mobile ? 52 : 36, s)
-      stadiumCam.position.set(Math.sin(a) * d, h, Math.cos(a) * d)
-      stadiumCam.lookAt(0, lerp(0, 10, s), 0)
-      stadiumCam.fov = mobile ? 50 : 42
-      stadiumCam.updateProjectionMatrix()
+      const d = lerp(4, mobile ? 112 : 108, s) // stays inside the floodlight ring (towers at R + 52)
+      const h = lerp(mobile ? 330 : 255, mobile ? 46 : 34, s)
+      camPos.set(Math.sin(a) * d, h, Math.cos(a) * d)
+      camLook.set(0, lerp(0, 10, s), 0)
+      let fov = mobile ? 50 : 42
+      const toBroadcast = ease(seg(p, 0.79, 0.84))
+      const toClose = ease(seg(p, 0.885, 0.925))
+      if (toBroadcast > 0) {
+        const bf = mobile ? BROADCAST.fov * 1.9 : BROADCAST.fov
+        camPos.lerp(BROADCAST.pos, toBroadcast)
+        camLook.lerp(BROADCAST.look, toBroadcast)
+        fov = lerp(fov, bf, toBroadcast)
+        if (toClose > 0) {
+          camPos.lerp(CLOSE.pos, toClose)
+          camLook.lerp(CLOSE.look, toClose)
+          fov = lerp(bf, mobile ? CLOSE.fov * 1.35 : CLOSE.fov, toClose)
+        }
+      }
+      players.visible = toBroadcast < 0.35 // clear the line of sight down the pitch
+      stadiumCam.position.copy(camPos)
+      stadiumCam.lookAt(camLook)
+      if (stadiumCam.fov !== fov) {
+        stadiumCam.fov = fov
+        stadiumCam.updateProjectionMatrix()
+      }
+      // Delivery (u) and the bails flying after impact (k).
+      const u = seg(p, 0.835, 0.885)
+      delivery.visible = trail.visible = u > 0 && u < 1
+      if (delivery.visible) {
+        ballAt(u, delivery.position)
+        for (let i = 0; i < TRAIL; i++) {
+          ballAt(Math.max(0, u - i * 0.012), tmpV)
+          trailPos.set([tmpV.x, tmpV.y, tmpV.z], i * 3)
+        }
+        trailGeo.attributes.position.needsUpdate = true
+      }
+      const k = seg(p, 0.885, 0.93) * 0.55
+      for (const b of bails) {
+        b.m.position.set(b.home.x + b.vel.x * k, Math.max(0.01, b.home.y + b.vel.y * k - 4.9 * k * k), b.home.z + b.vel.z * k)
+        b.m.rotation.set(b.spin.x * k, b.spin.y * k, b.spin.z * k)
+      }
+      const knock = ease(seg(p, 0.885, 0.9))
+      strikerStumps[1].rotation.x = -0.32 * knock
+      strikerStumps[0].rotation.set(-0.12 * knock, 0, 0.1 * knock)
+      strikerStumps[2].rotation.set(-0.16 * knock, 0, -0.12 * knock)
       if (!reduced) {
         ledUniforms.uTime.value = t
         flashUniforms.uTime.value = t
@@ -463,7 +593,28 @@ export async function createExperience(
       renderer.render(stadium, stadiumCam)
     }
   }
+  // Parallel shader compile (where supported) instead of a blocking compile on frame one.
+  await renderer.compileAsync(ballScene, ballCam).catch(() => undefined)
   frame()
+  // Compile the stadium's shaders off the critical path, so the scene swap never hitches.
+  const warm = renderer.compileAsync(stadium, stadiumCam).catch(() => undefined)
+  void warm
+  const setPaused = (v: boolean) => {
+    if (v === paused) return
+    paused = v
+    if (!v && !raf) {
+      timer.reset()
+      raf = requestAnimationFrame(frame)
+    }
+  }
+  let inView = true
+  const io = new IntersectionObserver(([e]) => {
+    inView = e.isIntersecting
+    setPaused(!inView || document.hidden)
+  })
+  io.observe(host)
+  const onVis = () => setPaused(!inView || document.hidden)
+  document.addEventListener('visibilitychange', onVis)
 
   return {
     setProgress: (v) => {
@@ -471,6 +622,9 @@ export async function createExperience(
     },
     dispose: () => {
       cancelAnimationFrame(raf)
+      paused = true
+      io.disconnect()
+      document.removeEventListener('visibilitychange', onVis)
       for (const sc of [ballScene, stadium])
         sc.traverse((o) => {
           const m = o as THREE.Mesh

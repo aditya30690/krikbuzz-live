@@ -14,7 +14,7 @@
 | 6 AI | Done | 12-21 |
 | 7 Cinematic frontend + accounts | Done | 12-21 |
 | 8 Bonus (push, PWA, voice) | Done | 12-21 |
-| 9 Testing/Audit | — | |
+| 9 Testing/Audit + final polish | Done | 12-23 |
 | 10 Deploy/Docs/Submit | — | |
 
 ## Approved decisions
@@ -77,7 +77,16 @@
 - Alembic head `0006` (push_subscriptions). VAPID keys generated into `backend/.env` (subject placeholder `mailto:noreply@example.com`; set a real contact for production). Routes `routes/push.py`, sender `services/webpush.py`, dispatcher `services/alerts.py` (simulator listener).
 - Frontend: `lib/pwa.ts` (SW registration in production builds only, install prompt, online state), `lib/push.ts`, `lib/speech.ts`; `pwa/sw.template.js` + Vite plugin emits `dist/sw.js`. Test the PWA with `vite preview` (port 4173), not the dev server.
 
+## Phase 9 facts
+- Landing: Scramble paints into the DOM over a reserved copy of the final text (no React render per frame, no layout shift). 3D: build split with yields, ball maps 1536 px (was 2048), grain is a tiled overlay (no full-texture pixel loops), stamp repaint limited to its rectangle, shaders pre-compiled with `compileAsync`, adaptive pixel ratio (0.75…cap from 1.5 s frame averages), paused when off-screen or tab hidden. New beat p 0.79–0.93: broadcast camera behind the bowler, scrubbed delivery with trail, stumps knocked and bails flying, close-up; lower-third shows the latest real wicket. Replay intro on the finale.
+- Celebrations: one controller in `components/arena.tsx` (`useCelebration`): Full 1.4 s band + particles, Minimal 1.1 s band (default), Off; 13 s cooldown with a compact chip inside it (wicket chip outranks boundary chip); handled seq kept in sessionStorage so refresh/reconnect/duplicates never replay; only on the main /arena scoreboard. Stored as `prefs.celebrations` + new boolean key `celebrationsFull` (API prefs stay boolean).
+- Arena insights (`components/insights.tsx`, real data only): momentum (last 3 overs vs innings rpo, last 6 overs bars), partnership/best stand (from fall of wickets), boundaries, top 3 batters/bowlers this game, recent wickets, latest boundaries, previous game result from the server's running score on its innings-end balls. Commentary in a scroll box; summaries collapsible (2 shown, View all). Also on the Predict tab.
+- CLS fixes: scoreboard loading placeholder sized to measured loaded heights (368/397/638 px).
+
 ## Verified
+- Phase 9 (production build, headless Edge on the real GPU, `.tmp` probe): landing CLS 1.95 → 0 (desktop) and 1.20 → 0 (mobile); main-thread blocking during the 10 s scripted scroll 1,277 → 116 ms (desktop) and 880 → 4 ms (mobile); blocking at load 2,701 → 922 ms (desktop), 274 → 204 ms (mobile); scroll frame p95 ≤ 14 ms, janky frames ≤ 0.6 %; arena CLS at load 0.50 → 0 (mobile), 0.10 → 0.05 (desktop); JS heap 16–19 MB. Headless rAF is not capped at 60 Hz, so FPS figures (110–144) only show headroom. Lighthouse not installed (not added to keep installs minimal); figures above are the lab equivalents.
+- Phase 9 celebrations (natural live events): first FOUR → Minimal band 1,157 ms; FOUR 12.5 s later → compact chip only (3.5 s); WICKET 15 s after the first → band; reload → nothing replayed.
+- Phase 9 regression: 463 backend tests passed; ruff clean; tsc clean; oxlint 0 errors; npm audit 0 vulnerabilities; Python deps only patch updates pending. Load: 1 instance 50 clients 45 s 10 reconnects p50 42 ms p99 80 ms PASS; 2 instances (Redis) 64 clients 40 s 10 reconnects p50 40 ms p99 44 ms PASS. Route sweep: 11 routes × 9 viewports (320–1920 + 844×390 landscape), light + dark at 390/1440: no runtime exceptions, no page-level horizontal overflow.
 - Phase 8: 463 passed (9 push tests: RFC 8291 vector, round trip, VAPID JWT, SSRF allow-list, routes, prefs-aware fan-out, 410 pruning). Real FCM: our signed request → 410 (fake device, auth accepted); mis-signed → 403. Headless Edge on the production build: SW active and controlling, shell cached; offline reload shows "Saved HH:MM" scorecard + banner (no live claim); back online → LIVE with fresh score; DevTools-delivered push displays "WICKET! MON 101/4 (12.3 ov)" with icon and /arena link; Install button offered (beforeinstallprompt fired); voice: mic blocked → clear message, unsupported browser → mic hidden + message; push unsupported → message. Not verifiable headless: a real browser push subscription ("push service error" in headless) and real speech recognition.
 - Phase 7: 454 passed (7 new account/passkey tests incl. a software authenticator: register, login, replay, wrong origin, forged signature). ruff clean; tsc clean; oxlint 0 errors; build OK (main JS 93 KB gzip; three.js 147 KB gzip, landing only). Screens checked at 320/375/390/430/768/1024/1440/1920 + 844×390 landscape, light and dark: no horizontal overflow; nav link probe: every visible link is the topmost element. Live SIX via admin simulate shows the in-scoreboard celebration.
 - Phase 6: 447 passed (14 AI tests). Live, real keys, ~10 requests: commentary 71/90 grounded in 2.7 s, Ask via AI verified, moderation flagged a threat in 0.2 s, summary rewritten with numbers intact, real server stored AI lines on live balls.
@@ -89,7 +98,7 @@
 - Phase 2: `pytest` 38 passed (twice) against Neon: signup/login contract shapes, validation 422, case-insensitive email, 409 duplicate, 5 concurrent signups → exactly one 201, role injection ignored, bad/expired/forged/alg-none tokens 401, deleted user 401, fan 403 / admin 200, DB role overrides token, admin seed idempotent under concurrency, Argon2id persisted, 4 DB CHECK constraints. Live smoke test via Vite proxy OK. `ruff`: clean.
 
 ## Risks / blockers
-1. Storage: ~35k balls/day (~1.4M rows by 31 Jan); check against Neon free storage before deploy, plan retention if needed.
+1. Storage (measured 12-23): 11.8 MB after 50 h; balls + commentary ≈ 330 B per delivery ≈ 11 MB/day → ≈ 0.45–0.5 GB by 31 Jan 2027. Fits a 1 GB plan; add a retention job (keep the last N days of commentary) if the chosen host is smaller.
 2. CONFIRMED: Neon free = 100 CU-h/month; 24/7 simulator needs ~186. Production DB must be elsewhere (self-hosted Postgres on the always-on VM, or another always-on free Postgres). Decide before deploy.
 3. GitHub remote not yet confirmed (user to create repo and push).
 4. Gemini free daily limit unpublished for this account; if both providers are exhausted, commentary falls back to labelled templates (by design).
@@ -99,4 +108,4 @@
 6. Real-device push delivery and voice recognition still to be tried on a phone after deployment (needs HTTPS).
 
 ## Next step
-Phase 9: full testing/audit (awaiting approval).
+Phase 10: deployment, final docs, submission (awaiting approval).

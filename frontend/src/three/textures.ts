@@ -15,17 +15,31 @@ export function rng(seed: number) {
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296)
 }
 
+// Fine grain: a 512 px noise tile blended in overlay mode (128 = no change), instead of a
+// per-pixel pass over the whole texture, which cost hundreds of ms at 2048 px.
+const tiles = new Map<string, HTMLCanvasElement>()
 function grain(ctx: CanvasRenderingContext2D, w: number, h: number, amount: number, seed: number) {
-  const r = rng(seed)
-  const img = ctx.getImageData(0, 0, w, h)
-  const d = img.data
-  for (let i = 0; i < d.length; i += 4) {
-    const n = (r() - 0.5) * amount
-    d[i] += n
-    d[i + 1] += n
-    d[i + 2] += n
+  const key = `${amount}:${seed}`
+  let tile = tiles.get(key)
+  if (!tile) {
+    const S = 512
+    const [t, tx] = canvas(S, S)
+    const img = tx.createImageData(S, S)
+    const r = rng(seed)
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = 128 + (r() - 0.5) * amount * 2
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v
+      img.data[i + 3] = 255
+    }
+    tx.putImageData(img, 0, 0)
+    tiles.set(key, (tile = t))
   }
-  ctx.putImageData(img, 0, 0)
+  ctx.save()
+  ctx.globalCompositeOperation = 'overlay'
+  ctx.globalAlpha = 0.5
+  ctx.fillStyle = ctx.createPattern(tile, 'repeat')!
+  ctx.fillRect(0, 0, w, h)
+  ctx.restore()
 }
 
 const tex = (c: HTMLCanvasElement, color: boolean) => {
@@ -133,7 +147,10 @@ export function ballMaps(size: number) {
   for (let i = 0; i < 700; i++) ctx.fillRect(W * 0.44 + r() * W * 0.12, H * 0.3 + r() * H * 0.09, 1.5, 1.5)
   ctx.globalCompositeOperation = 'source-over'
   // Paint the destination-out holes back with leather colour.
-  const holes = ctx.getImageData(0, 0, W, H)
+  // Only the stamp's own region can have holes: repaint just that rectangle.
+  const hx = Math.floor(W * 0.44) - 2
+  const hy = Math.floor(H * 0.3) - 2
+  const holes = ctx.getImageData(hx, hy, Math.ceil(W * 0.12) + 4, Math.ceil(H * 0.09) + 4)
   for (let i = 3; i < holes.data.length; i += 4)
     if (holes.data[i] < 255) {
       holes.data[i - 3] = 120
@@ -141,7 +158,7 @@ export function ballMaps(size: number) {
       holes.data[i - 1] = 22
       holes.data[i] = 255
     }
-  ctx.putImageData(holes, 0, 0)
+  ctx.putImageData(holes, hx, hy)
 
   return { map: tex(c, true), bumpMap: tex(b, false), roughnessMap: tex(g, false) }
 }

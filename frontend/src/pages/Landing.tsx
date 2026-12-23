@@ -88,17 +88,19 @@ export default function Landing() {
       const splitVis = p >= 0.6 && open < 1
       set('sleft', { transform: `translateX(${-open * 100}%)`, visibility: splitVis ? 'visible' : 'hidden' })
       set('sright', { transform: `translateX(${open * 100}%)`, visibility: splitVis ? 'visible' : 'hidden' })
-      const aerial = seg(p, 0.69, 0.75) * (1 - seg(p, 0.85, 0.89))
+      const aerial = seg(p, 0.69, 0.74) * (1 - seg(p, 0.77, 0.8))
       set('aerial', { opacity: String(aerial), visibility: aerial > 0.01 ? 'visible' : 'hidden', transform: `scale(${lerp(1.06, 1, seg(p, 0.69, 0.8))})` })
-      const cloud = seg(p, 0.84, 0.93)
+      const third = seg(p, 0.835, 0.85) * (1 - seg(p, 0.915, 0.93))
+      set('third', { opacity: String(third), visibility: third > 0.01 ? 'visible' : 'hidden', transform: `translateY(${(1 - third) * 24}px)` })
+      const cloud = seg(p, 0.925, 0.96)
       set('clouds', { opacity: String(cloud), transform: `scale(${lerp(1.8, 1, ease(cloud))})`, visibility: cloud > 0 ? 'visible' : 'hidden' })
-      const fin = seg(p, 0.92, 0.97)
+      const fin = seg(p, 0.955, 0.985)
       set('finale', { opacity: String(fin), visibility: fin > 0.01 ? 'visible' : 'hidden' })
       const ring = e.ring?.querySelector('circle.prog') as SVGCircleElement | null
       if (ring) ring.style.strokeDashoffset = String(150.8 * (1 - raw))
-      const dark = (p > 0.24 && p < 0.47) || (p > 0.62 && p < 0.9)
-      e.ring?.style.setProperty('--ring', dark ? '#ecebe7' : p >= 0.9 ? '#0e0e0f' : 'var(--fg)')
-      const sc = p < 0.12 ? 0 : p < 0.45 ? 1 : p < 0.62 ? 2 : p < 0.88 ? 3 : 4
+      const dark = (p > 0.24 && p < 0.47) || (p > 0.62 && p < 0.94)
+      e.ring?.style.setProperty('--ring', dark ? '#ecebe7' : p >= 0.94 ? '#0e0e0f' : 'var(--fg)')
+      const sc = p < 0.12 ? 0 : p < 0.45 ? 1 : p < 0.62 ? 2 : p < 0.82 ? 3 : p < 0.94 ? 5 : 4
       setScene((s) => (s === sc ? s : sc))
     }
     const onScroll = () => {
@@ -117,6 +119,9 @@ export default function Landing() {
   const last = balls[balls.length - 1] ?? null
   const open = nextOpenOver(last)
   const recent = balls.slice(-6)
+  // The broadcast lower-third during the delivery beat shows the latest real wicket.
+  const lastWicket = balls.findLast((b) => b.wicket)
+  const replay = () => window.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' })
 
   return (
     <div className="landing">
@@ -268,6 +273,24 @@ export default function Landing() {
             </Link>
           </div>
 
+          <div className="lower-third" ref={ref('third')} aria-hidden={scene !== 5}>
+            <span className="tag">
+              <Scramble text="Wicket!" active={scene === 5} />
+            </span>
+            <span className="body">
+              {lastWicket ? (
+                <>
+                  <b>Latest wicket</b> {lastWicket.wicket!.playerOut.name} · {lastWicket.wicket!.kind} · b {lastWicket.bowler.name} ·{' '}
+                  {lastWicket.battingTeam} {lastWicket.score.runs}/{lastWicket.score.wickets} ({lastWicket.score.overs} ov)
+                </>
+              ) : (
+                <>
+                  <b>Every delivery</b> tracked ball by ball, live
+                </>
+              )}
+            </span>
+          </div>
+
           <div className="clouds" ref={ref('clouds')} aria-hidden="true" />
           <div className="finale" ref={ref('finale')}>
             <span className="mono muted">
@@ -289,6 +312,9 @@ export default function Landing() {
                   Create account
                 </Link>
               )}
+              <button type="button" className="pill" onClick={replay}>
+                ↺ Replay intro
+              </button>
             </div>
           </div>
 

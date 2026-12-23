@@ -1,28 +1,34 @@
-// Celebration toggle: stored per device, and in the account (prefs.celebrations) when signed in.
+// Celebration level: 'full' (band + particles), 'minimal' (short band, the default) or 'off'.
+// Stored per device, and in the account when signed in (prefs.celebrations = on/off,
+// prefs.celebrationsFull = full/minimal), so the API keeps its boolean-only prefs.
 import { useCallback, useSyncExternalStore } from 'react'
 import { useAuth } from './auth'
 
+export type FxLevel = 'full' | 'minimal' | 'off'
+export const FX_LEVELS: FxLevel[] = ['full', 'minimal', 'off']
+
 const KEY = 'kb.fx'
 const listeners = new Set<() => void>()
-const read = () => localStorage.getItem(KEY) !== 'off'
+const read = (): FxLevel => {
+  const v = localStorage.getItem(KEY)
+  return v === 'off' || v === 'full' ? v : 'minimal' // legacy 'on' and unset -> minimal
+}
 
 export function useCelebrations() {
   const { user, update } = useAuth()
-  const local = useSyncExternalStore(
-    (fn) => {
-      listeners.add(fn)
-      return () => listeners.delete(fn)
-    },
-    read,
-  )
-  const on = user?.prefs?.celebrations ?? local
+  const local = useSyncExternalStore((fn) => {
+    listeners.add(fn)
+    return () => listeners.delete(fn)
+  }, read)
+  const p = user?.prefs
+  const level: FxLevel = p && p.celebrations !== undefined ? (p.celebrations ? (p.celebrationsFull ? 'full' : 'minimal') : 'off') : local
   const set = useCallback(
-    (v: boolean) => {
-      localStorage.setItem(KEY, v ? 'on' : 'off')
+    (v: FxLevel) => {
+      localStorage.setItem(KEY, v)
       listeners.forEach((l) => l())
-      if (user) update({ prefs: { ...user.prefs, celebrations: v } }).catch(() => undefined)
+      if (user) update({ prefs: { ...user.prefs, celebrations: v !== 'off', celebrationsFull: v === 'full' } }).catch(() => undefined)
     },
     [user, update],
   )
-  return [on, set] as const
+  return [level, set] as const
 }

@@ -33,7 +33,14 @@ log = logging.getLogger("krikbuzz.account")
 router = APIRouter(prefix="/api/auth", tags=["account"])
 
 RESET_TTL = timedelta(minutes=30)
-PREF_KEYS = {"celebrations", "wicketAlerts", "boundaryAlerts", "matchAlerts", "sounds"}
+PREF_KEYS = {
+    "celebrations",
+    "celebrationsFull",
+    "wicketAlerts",
+    "boundaryAlerts",
+    "matchAlerts",
+    "sounds",
+}
 _AVATAR = re.compile(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$")
 
 

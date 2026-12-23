@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { api, tokenStore } from './api'
 import { syncPush } from './push'
 
-export type Prefs = { celebrations?: boolean; wicketAlerts?: boolean; boundaryAlerts?: boolean; matchAlerts?: boolean; sounds?: boolean }
+export type Prefs = { celebrations?: boolean; celebrationsFull?: boolean; wicketAlerts?: boolean; boundaryAlerts?: boolean; matchAlerts?: boolean; sounds?: boolean }
 export type User = {
   id: string
   email: string

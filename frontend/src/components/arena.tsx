@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { ballChip, game, oversStr, rate, type Ball, type Innings } from '../lib/cricket'
 import { MATCH_ID, useLive, useLiveEvent } from '../lib/live'
-import { useCelebrations } from '../lib/prefs'
+import { FX_LEVELS, useCelebrations, type FxLevel } from '../lib/prefs'
 import { useReducedMotion } from '../lib/theme'
 import { Crest, Icon, teamColor } from './brand'
 import { StateView, StatusDot } from './ui'
@@ -35,7 +35,9 @@ export function describe(b: Ball) {
 // ------------------------------------------------------------------ scoreboard
 export function Scoreboard({ compact = false }: { compact?: boolean }) {
   const { loading, loadError, retry, retryIn, teamName, otherTeam, match, status } = useLive()
-  const [fxOn, setFxOn] = useCelebrations()
+  const [fxLevel, setFxLevel] = useCelebrations()
+  // Celebrations run only on the main Live Arena scoreboard, never on the compact one.
+  const { show, pulse } = useCelebration(compact ? 'off' : fxLevel)
   const g = useCurrentGame()
   const bg = <div className="bg" style={{ backgroundImage: 'url(/img/stadium.webp)' }} aria-hidden="true" />
   if (loading)
@@ -87,7 +89,7 @@ export function Scoreboard({ compact = false }: { compact?: boolean }) {
   return (
     <section className="scoreboard" aria-label="Live scoreboard" style={{ ['--team' as string]: teamColor(cur.team) }}>
       {bg}
-      <Celebration enabled={fxOn} />
+      {show ? <Celebration ball={show.ball} level={show.level} /> : null}
       <div className="sb-inner">
         <div className="sb-top">
           <div className="wrap-row">
@@ -98,10 +100,22 @@ export function Scoreboard({ compact = false }: { compact?: boolean }) {
               Game {last.game} · Inns {last.innings}
             </span>
             {last.freeHit ? <span className="glass-chip gold">Free hit</span> : null}
+            {pulse ? (
+              <span className="glass-chip fx-pulse" data-k={pulse.event} key={pulse.seq} role="status">
+                {pulse.event === 'WICKET' ? `Wicket · ${pulse.wicket?.playerOut.name ?? ''}` : `${pulse.event} · ${pulse.batter.name}`}
+              </span>
+            ) : null}
           </div>
-          <button className="glass-btn" role="switch" aria-checked={fxOn} onClick={() => setFxOn(!fxOn)} title="FOUR, SIX and WICKET celebrations inside the scoreboard">
-            <Icon name="spark" size={14} /> Effects {fxOn ? 'on' : 'off'}
-          </button>
+          {compact ? null : (
+            <button
+              className="glass-btn"
+              onClick={() => setFxLevel(FX_LEVELS[(FX_LEVELS.indexOf(fxLevel) + 1) % FX_LEVELS.length])}
+              title="Celebrations for FOUR, SIX and WICKET: full, minimal or off"
+              aria-label={`Celebrations: ${fxLevel}. Change`}
+            >
+              <Icon name="spark" size={14} /> Effects {fxLevel}
+            </button>
+          )}
         </div>
         <div style={{ display: 'grid', gap: 14, alignContent: 'start' }}>
           <div className="teams-line">
@@ -551,6 +565,7 @@ type Summary = { type: 'summary'; game: number; innings: number; headline: strin
 export function Summaries() {
   const [items, setItems] = useState<Summary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [all, setAll] = useState(false)
   useEffect(() => {
     api<{ summaries: Summary[] }>(`/api/matches/${MATCH_ID}/summaries`)
       .then((r) => setItems(r.summaries))
@@ -562,22 +577,29 @@ export function Summaries() {
   if (!items.length) return <StateView kind="empty" title="No innings completed yet">A summary with three highlights appears the moment an innings ends.</StateView>
   return (
     <div className="stack">
-      {items.slice(0, 4).map((s) => (
-        <article key={`${s.game}-${s.innings}`} className="pad" style={{ borderRadius: 16, background: 'var(--panel-2)', border: '1px solid var(--line)' }}>
+      {items.slice(0, all ? 10 : 2).map((s, i) => (
+        <details key={`${s.game}-${s.innings}`} className="pad summary" open={i === 0}>
+          <summary>
           <div className="mono muted" style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
             <span>
               Game {s.game} · Innings {s.innings}
             </span>
             <span className={`badge${s.source === 'ai' ? ' ai' : ''}`}>{s.source === 'ai' ? 'AI · verified' : 'Template'}</span>
           </div>
-          <h4 style={{ margin: '8px 0 10px', font: '800 18px/1.15 var(--display)', fontStretch: '112%' }}>{s.headline}</h4>
+          <h4>{s.headline}</h4>
+          </summary>
           <ol style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 6 }}>
             {s.highlights.map((h, i) => (
               <li key={i}>{h}</li>
             ))}
           </ol>
-        </article>
+        </details>
       ))}
+      {items.length > 2 ? (
+        <button className="pill sm plain" onClick={() => setAll((v) => !v)} aria-expanded={all}>
+          {all ? 'Show fewer' : `View all ${items.length}`}
+        </button>
+      ) : null}
     </div>
   )
 }
@@ -589,22 +611,61 @@ const FX = {
   WICKET: { bg: 'linear-gradient(100deg,#7d0c16,#c41c33 60%,#ef4b62)', word: 'WICKET', particles: ['#ffffff', '#ff8a8a', '#e0334f', '#f1e4d2'] },
 } as const
 
-function Celebration({ enabled }: { enabled: boolean }) {
+// One controller for every scoreboard: a celebration plays only for a ball that is new to this
+// tab (seq beyond the last one handled, kept across refreshes), and at most once per COOLDOWN.
+// Inside the cooldown the moment shows as a compact chip instead; a wicket chip outranks a
+// boundary chip. Live-only gating (no history, no replay after reconnect) is in live.tsx.
+const COOLDOWN = 13_000
+const DURATION: Record<Exclude<FxLevel, 'off'>, number> = { full: 1400, minimal: 1100 }
+const SEQ_KEY = 'kb.fx.seq'
+let handled = Number(sessionStorage.getItem(SEQ_KEY) ?? 0) || 0
+let lastMajor = 0
+
+function useCelebration(level: FxLevel) {
   const { fx } = useLive()
+  const [show, setShow] = useState<{ ball: Ball; level: 'full' | 'minimal' } | null>(null)
+  const [pulse, setPulse] = useState<Ball | null>(null)
+  const pulseRef = useRef<Ball | null>(null)
+  const timers = useRef<{ show?: number; pulse?: number }>({})
+  useEffect(() => {
+    const t = timers.current
+    return () => {
+      window.clearTimeout(t.show)
+      window.clearTimeout(t.pulse)
+    }
+  }, [])
+  useEffect(() => {
+    if (!fx?.event || level === 'off' || fx.seq <= handled) return
+    handled = fx.seq
+    sessionStorage.setItem(SEQ_KEY, String(fx.seq))
+    const now = Date.now()
+    const t = timers.current
+    if (now - lastMajor >= COOLDOWN) {
+      lastMajor = now
+      setShow({ ball: fx, level })
+      window.clearTimeout(t.show)
+      t.show = window.setTimeout(() => setShow(null), DURATION[level])
+      return
+    }
+    if (pulseRef.current?.event === 'WICKET' && fx.event !== 'WICKET') return
+    pulseRef.current = fx
+    setPulse(fx)
+    window.clearTimeout(t.pulse)
+    t.pulse = window.setTimeout(() => {
+      pulseRef.current = null
+      setPulse(null)
+    }, 3500)
+  }, [fx, level])
+  return { show, pulse }
+}
+
+function Celebration({ ball: show, level }: { ball: Ball; level: 'full' | 'minimal' }) {
   const reduced = useReducedMotion()
-  const [show, setShow] = useState<Ball | null>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
 
   useEffect(() => {
-    if (!fx || !enabled) return
-    setShow(fx)
-    const t = window.setTimeout(() => setShow(null), 1900)
-    return () => window.clearTimeout(t)
-  }, [fx, enabled])
-
-  useEffect(() => {
     const c = canvas.current
-    if (!show?.event || reduced || !c) return
+    if (!show.event || reduced || level !== 'full' || !c) return
     const ctx = c.getContext('2d')
     if (!ctx) return
     const { width: w, height: h } = c.getBoundingClientRect()
@@ -622,7 +683,7 @@ function Celebration({ enabled }: { enabled: boolean }) {
     let raf = 0
     const t0 = performance.now()
     const tick = (now: number) => {
-      const t = (now - t0) / 1500
+      const t = (now - t0) / 1300
       ctx.clearRect(0, 0, w, h)
       ctx.globalAlpha = Math.max(0, 1 - t)
       for (const p of ps) {
@@ -642,14 +703,14 @@ function Celebration({ enabled }: { enabled: boolean }) {
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [show, reduced])
+  }, [show, reduced, level])
 
-  if (!show?.event) return null
+  if (!show.event) return null
   const f = FX[show.event]
   const sub = show.wicket ? `${show.wicket.playerOut.name} · ${show.wicket.kind}` : `${show.batter.name} · off ${show.bowler.name}`
   return (
-    <div className={`celebrate${reduced ? ' reduced' : ''}`} role="status" aria-live="polite">
-      <canvas ref={canvas} aria-hidden="true" />
+    <div className={`celebrate ${level}${reduced ? ' reduced' : ''}`} role="status" aria-live="polite">
+      {level === 'full' ? <canvas ref={canvas} aria-hidden="true" /> : null}
       <div className="cel-band" style={{ ['--cel' as string]: f.bg }} key={show.seq}>
         <b>{f.word}</b>
         <span>{sub}</span>

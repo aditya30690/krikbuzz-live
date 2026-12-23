@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Commentary, Manhattan, ScoringMix, Scorecard, Scoreboard, Summaries, WormChart, useCurrentGame } from '../components/arena'
+import { Insights } from '../components/insights'
 import { AskPanel, ChatPanel, Leaderboard, PredictPanel } from '../components/social'
 import { Icon, teamColor } from '../components/brand'
 import { BottomTabs, LiveChip, StateView } from '../components/ui'
@@ -138,9 +139,12 @@ export default function Arena({ tab }: { tab: string }) {
           <div className="stack">
             <Scoreboard />
             <Features />
+            <Insights />
             <div className="cols">
               <Box title="Commentary" accent="var(--red)" aside={<span className="mono muted">AI labelled</span>}>
-                <Commentary />
+                <div className="feed-scroll">
+                  <Commentary />
+                </div>
               </Box>
               <div className="stack">
                 <Box title="Leaderboard" accent="var(--thr)" aside={<Link to="/arena/predict" className="pill sm">Predict →</Link>}>
@@ -158,13 +162,16 @@ export default function Arena({ tab }: { tab: string }) {
             <Stats />
           </>
         ) : tab === '/arena/predict' ? (
-          <div className="cols">
-            <Box title="Next over" accent="var(--thr)">
-              <PredictPanel />
-            </Box>
-            <Box title="Leaderboard" accent="var(--gold)">
-              <Leaderboard limit={25} />
-            </Box>
+          <div className="stack">
+            <div className="cols">
+              <Box title="Next over" accent="var(--thr)">
+                <PredictPanel />
+              </Box>
+              <Box title="Leaderboard" accent="var(--gold)">
+                <Leaderboard limit={25} />
+              </Box>
+            </div>
+            <Insights />
           </div>
         ) : tab === '/arena/fans' ? (
           <div className="cols">

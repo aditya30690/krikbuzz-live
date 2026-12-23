@@ -6,7 +6,7 @@ import { api, ApiError } from '../lib/api'
 import { useAuth, type Prefs, type Session } from '../lib/auth'
 import { ballChip, type Ball } from '../lib/cricket'
 import { MATCH_ID } from '../lib/live'
-import { useCelebrations } from '../lib/prefs'
+import { FX_LEVELS, useCelebrations } from '../lib/prefs'
 import { Link, navigate } from '../lib/router'
 import { useInstall } from '../lib/pwa'
 import { disablePush, enablePush, pushState, sendTestPush, type PushState } from '../lib/push'
@@ -652,7 +652,7 @@ function AppCard() {
 export function ProfilePage() {
   const { user, ready, logout, update } = useAuth()
   const [theme, setTheme] = useTheme()
-  const [fxOn, setFxOn] = useCelebrations()
+  const [fxLevel, setFxLevel] = useCelebrations()
   const [st, setSt] = useState<Stats | null>(null)
   const [stErr, setStErr] = useState<string | null>(null)
   const [name, setName] = useState(user?.name ?? '')
@@ -853,7 +853,19 @@ export function ProfilePage() {
             <AlertsCard />
           </Card>
           <Card title="Preferences" accent="var(--red)">
-            <Toggle label="Scoreboard celebrations" hint="FOUR, SIX and WICKET effects inside the scoreboard" on={fxOn} onChange={setFxOn} />
+            <div className="setting">
+              <div>
+                <div style={{ fontWeight: 600 }}>Scoreboard celebrations</div>
+                <div className="hint">FOUR, SIX and WICKET in the Live Arena · at most one every 13 s</div>
+              </div>
+              <div role="radiogroup" aria-label="Scoreboard celebrations" className="tabs">
+                {FX_LEVELS.map((l) => (
+                  <button key={l} role="radio" aria-checked={fxLevel === l} onClick={() => setFxLevel(l)}>
+                    {l}
+                  </button>
+                ))}
+              </div>
+            </div>
             <Toggle label="Wicket alerts" hint="Push notification for every wicket" on={prefs.wicketAlerts ?? true} onChange={(v) => setPref('wicketAlerts', v)} />
             <Toggle label="Boundary alerts" hint="Every FOUR and SIX (frequent)" on={prefs.boundaryAlerts ?? false} onChange={(v) => setPref('boundaryAlerts', v)} />
             <Toggle label="Result alerts" hint="When a game finishes" on={prefs.matchAlerts ?? true} onChange={(v) => setPref('matchAlerts', v)} />

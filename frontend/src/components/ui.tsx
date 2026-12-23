@@ -9,38 +9,48 @@ import { useReducedMotion, useTheme } from '../lib/theme'
 
 const GLYPHS = 'ABCDEFGHJKLMNPQRSTUVWXYZ0123456789#%&/'
 
-/** Letters decode in from random glyphs, with a motion-blur ghost trail while running. */
+/** Letters decode in from random glyphs, with a motion-blur ghost trail while running.
+ *  The final text holds the layout (no shift); the scramble is painted over it straight
+ *  into the DOM, so animating never re-renders React. */
 export function Scramble({ text, active = true, delay = 0 }: { text: string; active?: boolean; delay?: number }) {
   const reduced = useReducedMotion()
-  const [out, setOut] = useState(text)
-  const [running, setRunning] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  const fx = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    if (!active || reduced) return setOut(text)
+    const el = fx.current
+    const host = box.current
+    if (!el || !host) return
+    const done = () => {
+      el.textContent = ''
+      host.classList.remove('run')
+    }
+    if (!active || reduced) return done()
     let raf = 0
     let start = 0
     const dur = 650 + text.length * 18
+    host.classList.add('run')
     const tick = (now: number) => {
       if (!start) start = now + delay
       const t = (now - start) / dur
-      if (t < 0) {
-        setOut(text.replace(/\S/g, ' '))
-        raf = requestAnimationFrame(tick)
-        return
-      }
-      setRunning(t < 1)
-      setOut(
-        [...text]
-          .map((c, i) => (c === ' ' || t > (i / text.length) * 0.7 + 0.3 ? c : GLYPHS[Math.floor(Math.random() * GLYPHS.length)]))
-          .join(''),
-      )
-      if (t < 1) raf = requestAnimationFrame(tick)
+      if (t >= 1) return done()
+      el.textContent =
+        t < 0
+          ? text.replace(/\S/g, '\u00a0')
+          : [...text].map((c, i) => (c === ' ' || t > (i / text.length) * 0.7 + 0.3 ? c : GLYPHS[Math.floor(Math.random() * GLYPHS.length)])).join('')
+      raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
+    return () => {
+      cancelAnimationFrame(raf)
+      done()
+    }
   }, [text, active, reduced, delay])
   return (
-    <span className={`scramble${running ? ' run' : ''}`} aria-label={text}>
-      <span aria-hidden="true">{out}</span>
+    <span className="scramble" ref={box} aria-label={text}>
+      <span className="final" aria-hidden="true">
+        {text}
+      </span>
+      <span className="fx" ref={fx} aria-hidden="true" />
     </span>
   )
 }
