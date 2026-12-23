@@ -39,6 +39,9 @@ export async function createExperience(
   renderer.toneMappingExposure = 1.05
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
+  // Shadow maps are re-rendered only when a caster moves (the stadium is mostly static).
+  renderer.shadowMap.autoUpdate = false
+  let stadiumShadows = true
 
   const pmrem = new THREE.PMREMGenerator(renderer)
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
@@ -287,8 +290,12 @@ export async function createExperience(
   stadium.add(led)
 
   // Crowd: instanced fans on the tiers, colourful supporter blocks by sector.
-  const palette = ['#1fb5a6', '#f29a1f', '#c2266f', '#2a4bd7', '#f2d027', '#ececec', '#d6332f', '#2fa65a'].map((c) => new THREE.Color(c))
-  const fanGeo = new THREE.BoxGeometry(0.5, 0.95, 0.42)
+  // Realistic crowd: supporter blocks in the two teams' colours with muted neutrals between,
+  // instead of rainbow sectors.
+  const home = ['#139c90', '#1fb5a6', '#0d6f67'].map((c) => new THREE.Color(c))
+  const away = ['#e08a17', '#f29a1f', '#b86a0e'].map((c) => new THREE.Color(c))
+  const neutral = ['#e9e6df', '#2b3446', '#4a4f5a', '#1a1d24', '#8c8f96', '#3b5aa8', '#a3262c'].map((c) => new THREE.Color(c))
+  const fanGeo = new THREE.BoxGeometry(0.44, 0.95, 0.4)
   const fanMat = new THREE.MeshStandardMaterial({ roughness: 0.9 })
   const maxFans = high ? 17000 : 6000
   const crowd = new THREE.InstancedMesh(fanGeo, fanMat, maxFans)
@@ -313,12 +320,14 @@ export async function createExperience(
         const a = (s / seats) * Math.PI * 2
         tmp.position.set(Math.cos(a) * rr, hh + 0.5, Math.sin(a) * rr)
         tmp.rotation.set(0, -a + Math.PI / 2, 0)
-        tmp.scale.setScalar(0.85 + r2() * 0.3)
+        tmp.scale.set(0.8 + r2() * 0.35, 0.82 + r2() * 0.36, 1)
         tmp.updateMatrix()
         crowd.setMatrixAt(n, tmp.matrix)
-        const sector = Math.floor(((a + 0.2) / (Math.PI * 2)) * 14) % palette.length
-        col.copy(r2() < 0.62 ? palette[sector] : palette[Math.floor(r2() * palette.length)])
-        col.multiplyScalar(0.32 + r2() * 0.38)
+        const sector = Math.floor(((a + 0.2) / (Math.PI * 2)) * 10) % 5 // 0-1 home, 2-3 away, 4 mixed
+        const pick = (l: THREE.Color[]) => l[Math.floor(r2() * l.length)]
+        const u = r2()
+        col.copy(sector < 2 ? (u < 0.7 ? pick(home) : pick(neutral)) : sector < 4 ? (u < 0.7 ? pick(away) : pick(neutral)) : u < 0.25 ? pick(home) : u < 0.5 ? pick(away) : pick(neutral))
+        col.multiplyScalar(0.3 + r2() * 0.32)
         crowd.setColorAt(n, col)
         n++
       }
@@ -461,6 +470,9 @@ export async function createExperience(
   let acc = 0
   let frames = 0
   let paused = false
+  let slow = 0
+  let fast = 0
+  let disposed = false
   const camPos = new THREE.Vector3()
   const camLook = new THREE.Vector3()
   const BROADCAST = { pos: v3(0.9, 7.5, 52), look: v3(0, 0.4, -6), fov: 13 }
@@ -493,7 +505,11 @@ export async function createExperience(
     }
     if (acc > 1.5) {
       const avg = acc / frames
-      const next = avg > 0.022 ? Math.max(0.75, dpr - 0.25) : avg < 0.0125 ? Math.min(maxDpr, dpr + 0.25) : dpr
+      // Hysteresis: drop after 2 slow windows, raise after 4 fast ones (no resize ping-pong).
+      slow = avg > 0.022 ? slow + 1 : 0
+      fast = avg < 0.0125 ? fast + 1 : 0
+      const next = slow >= 2 ? Math.max(0.75, dpr - 0.25) : fast >= 4 ? Math.min(maxDpr, dpr + 0.25) : dpr
+      if (next !== dpr) slow = fast = 0
       if (next !== dpr) {
         dpr = next
         renderer.setPixelRatio(dpr)
@@ -503,7 +519,7 @@ export async function createExperience(
       acc = frames = 0
     }
     const t = timer.getElapsed()
-    p = reduced ? target : p + (target - p) * (1 - Math.exp(-dt * 7))
+    p = reduced ? target : p + (target - p) * (1 - Math.exp(-dt * 20)) // ~50 ms: follows the wheel, no lag
     const mobile = width < 720
 
     if (p < STADIUM_FROM) {
@@ -531,6 +547,8 @@ export async function createExperience(
         moteCloud.rotation.y = t * 0.02
       }
       renderer.toneMappingExposure = 1.05
+      renderer.shadowMap.needsUpdate = true // the ball spins every frame
+      stadiumShadows = true
       renderer.render(ballScene, ballCam)
     } else {
       // Aerial top-down that slowly turns and descends into a broadcast angle, then cuts
@@ -590,6 +608,9 @@ export async function createExperience(
       }
       flashUniforms.uScale.value = renderer.getPixelRatio()
       renderer.toneMappingExposure = 0.95
+      const moving = (u > 0 && u < 1) || (k > 0 && k < 0.55) || (knock > 0 && knock < 1)
+      if (moving || stadiumShadows) renderer.shadowMap.needsUpdate = true
+      stadiumShadows = moving
       renderer.render(stadium, stadiumCam)
     }
   }
@@ -597,7 +618,35 @@ export async function createExperience(
   await renderer.compileAsync(ballScene, ballCam).catch(() => undefined)
   frame()
   // Compile the stadium's shaders off the critical path, so the scene swap never hitches.
+  // compileAsync skips invisible objects: show the delivery parts while compiling.
+  delivery.visible = trail.visible = true
   const warm = renderer.compileAsync(stadium, stadiumCam).catch(() => undefined)
+  delivery.visible = trail.visible = false
+  // Texture uploads and remaining GPU set-up happen on an object's first real render. Do that
+  // once, hidden, while the reader is still on the hero: render the stadium at the aerial and
+  // close-up poses, then redraw the ball scene in the same task so only the ball is presented.
+  const warmUp = () => {
+    if (disposed || p >= STADIUM_FROM - 0.05) return
+    const pos = stadiumCam.position.clone()
+    const fov0 = stadiumCam.fov
+    delivery.visible = trail.visible = true
+    for (const [cp, look, fov] of [[v3(0, 330, 4), v3(0, 0, 0), 42], [CLOSE.pos, CLOSE.look, CLOSE.fov]] as const) {
+      stadiumCam.position.copy(cp)
+      stadiumCam.lookAt(look)
+      stadiumCam.fov = fov
+      stadiumCam.updateProjectionMatrix()
+      renderer.shadowMap.needsUpdate = true
+      renderer.render(stadium, stadiumCam)
+    }
+    delivery.visible = trail.visible = false
+    stadiumCam.position.copy(pos)
+    stadiumCam.fov = fov0
+    stadiumCam.updateProjectionMatrix()
+    renderer.shadowMap.needsUpdate = true
+    renderer.render(ballScene, ballCam)
+  }
+  const idle = (fn: () => void) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 2500 }) : setTimeout(fn, 1200))
+  warm.then(() => idle(warmUp))
   void warm
   const setPaused = (v: boolean) => {
     if (v === paused) return
@@ -623,6 +672,7 @@ export async function createExperience(
     dispose: () => {
       cancelAnimationFrame(raf)
       paused = true
+      disposed = true
       io.disconnect()
       document.removeEventListener('visibilitychange', onVis)
       for (const sc of [ballScene, stadium])

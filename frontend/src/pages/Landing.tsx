@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { LiveChip, Scramble, StatusDot, ThemeMenu } from '../components/ui'
 import { useAuth } from '../lib/auth'
 import { ballChip, nextOpenOver } from '../lib/cricket'
@@ -30,6 +30,7 @@ export default function Landing() {
   const exp = useRef<Experience | null>(null)
   const [scene, setScene] = useState(0)
   const [gl, setGl] = useState<'pending' | 'ok' | 'none'>('pending')
+  const [posterGone, setPosterGone] = useState(false)
 
   const ref = (k: string) => (el: HTMLElement | null) => {
     els.current[k] = el
@@ -57,7 +58,8 @@ export default function Landing() {
   }, [reduced])
 
   // Scroll timeline: one progress value drives the camera and every DOM layer.
-  useEffect(() => {
+  // Layout effect: the layers get their first state before the first paint (no finale flash).
+  useLayoutEffect(() => {
     let raf = 0
     const update = () => {
       raf = 0
@@ -72,6 +74,7 @@ export default function Landing() {
       const heroOut = ease(seg(p, 0.06, 0.2))
       set('hero', { opacity: String(1 - heroOut), transform: `translateY(${-heroOut * 70}px)`, visibility: heroOut >= 1 ? 'hidden' : 'visible' })
       set('label', { opacity: String(1 - heroOut) })
+      set('poster', { visibility: p > 0.08 ? 'hidden' : 'visible' })
       set('ghost', { transform: `translateX(${lerp(30, -120, seg(p, 0, 0.5))}vw)`, opacity: String(1 - seg(p, 0.42, 0.5)) })
       const rise = ease(seg(p, 0.1, 0.3))
       const drop = ease(seg(p, 0.44, 0.53))
@@ -153,6 +156,19 @@ export default function Landing() {
           </div>
           <div className="gl" ref={glHost} aria-hidden="true" />
           {gl === 'none' ? <div className="fallback-ball" aria-hidden="true" /> : null}
+          {gl !== 'none' && !posterGone ? (
+            <img
+              className={`poster-ball${gl === 'ok' ? ' out' : ''}`}
+              ref={ref('poster') as never}
+              src="/img/ball.webp"
+              alt=""
+              aria-hidden="true"
+              width={420}
+              height={420}
+              fetchPriority="high"
+              onTransitionEnd={() => setPosterGone(true)}
+            />
+          ) : null}
 
           <div className="hero-label mono" ref={ref('label')}>
             <span>(01) Always-live T20</span>
@@ -268,7 +284,7 @@ export default function Landing() {
               </span>
             </h2>
             <LiveChip />
-            <Link to="/arena" className="pill" style={{ color: '#fff', borderColor: 'rgba(255,255,255,.4)' }}>
+            <Link to="/arena" className="pill glass-cta">
               Enter Live Arena <span className="arrow">→</span>
             </Link>
           </div>

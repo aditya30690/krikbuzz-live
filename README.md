@@ -100,3 +100,8 @@ Provided in Phase 10.
 
 ## AI usage
 See [AI_USAGE.md](AI_USAGE.md).
+
+## Project description
+Krikbuzz Live is an always-on, AI-powered cricket match centre: a simulated T20 bowls a ball every 2.5 s, streamed to every fan over WebSockets with gap-free replay on reconnect.
+Fans predict the next over on a live leaderboard, chat with AI moderation, and ask questions answered only from recorded ball data, with grounded AI commentary and innings summaries.
+Built with FastAPI, Postgres, Redis pub/sub across instances, React and three.js, plus wicket push alerts, an installable offline PWA and voice questions.

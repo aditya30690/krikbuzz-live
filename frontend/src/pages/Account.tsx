@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Avatar, Crest, Icon, TEAMS } from '../components/brand'
 import { PredictionList, type Prediction } from '../components/social'
-import { StateView } from '../components/ui'
+import { StateView, StatusDot } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 import { useAuth, type Prefs, type Session } from '../lib/auth'
 import { ballChip, type Ball } from '../lib/cricket'
-import { MATCH_ID } from '../lib/live'
+import { MATCH_ID, useLive } from '../lib/live'
 import { FX_LEVELS, useCelebrations } from '../lib/prefs'
 import { Link, navigate } from '../lib/router'
 import { useInstall } from '../lib/pwa'
@@ -74,15 +74,65 @@ function PasswordField({ label, value, onChange, autoComplete, meter = false, id
   )
 }
 
-function AuthShell({ title, kicker, art, children }: { title: string; kicker: string; art: ReactNode; children: ReactNode }) {
+// Live score strip on the auth art: the real current score and this over's balls.
+function AuthLive() {
+  const { balls, teamName } = useLive()
+  const last = balls[balls.length - 1]
+  if (!last) return null
+  const over = balls.filter((b) => b.game === last.game && b.innings === last.innings && b.over === last.over)
+  return (
+    <div className="auth-live" aria-label="Live score">
+      <div className="row" style={{ gap: 10 }}>
+        <Crest team={last.battingTeam} size={34} />
+        <div style={{ minWidth: 0 }}>
+          <div className="mono small" style={{ opacity: 0.75 }}>
+            <StatusDot /> · {teamName(last.battingTeam)}
+          </div>
+          <b className="sc">
+            {last.score.runs}/{last.score.wickets} <small>{last.score.overs} ov</small>
+          </b>
+        </div>
+      </div>
+      <div className="chips" aria-label="This over">
+        {over.map((b) => {
+          const c = ballChip(b)
+          return (
+            <span key={b.seq} className="chip" data-k={c.kind}>
+              {c.text}
+            </span>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+const PERKS = ['Predict every over and climb the live leaderboard', 'Chat with every fan watching', 'Wicket alerts, passkeys and saved preferences']
+
+function AuthShell({ title, kicker, art, mode, children }: { title: string; kicker: string; art: ReactNode; mode?: 'login' | 'signup'; children: ReactNode }) {
   return (
     <main className="auth" id="main">
       <div className="auth-art" style={{ backgroundImage: 'url(/img/stadium.webp)' }}>
         <img className="ball-img" src="/img/ball.webp" alt="" width={300} height={300} />
         <h1 className="display">{art}</h1>
-        <p style={{ margin: '12px 0 0', maxWidth: 380, opacity: 0.85 }}>Live scores every ball, over predictions, fan chat and AI answers grounded in this match.</p>
+        <ul className="perks">
+          {PERKS.map((t) => (
+            <li key={t}>{t}</li>
+          ))}
+        </ul>
+        <AuthLive />
       </div>
       <div className="auth-form">
+        {mode ? (
+          <div className="tabs auth-switch" role="tablist" aria-label="Account">
+            <Link to="/login" role="tab" aria-selected={mode === 'login'} className="tab-link">
+              Log in
+            </Link>
+            <Link to="/signup" role="tab" aria-selected={mode === 'signup'} className="tab-link">
+              Sign up
+            </Link>
+          </div>
+        ) : null}
         <span className="kicker">{kicker}</span>
         <h2>{title}</h2>
         {children}
@@ -148,6 +198,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
 
   return (
     <AuthShell
+      mode={mode}
       kicker={signingUp ? 'Create your fan account' : 'Log in'}
       title={signingUp ? 'Take your seat' : 'Welcome back'}
       art={
@@ -922,9 +973,26 @@ export function AdminPage() {
   if (!user || user.role !== 'admin')
     return (
       <main className="wrap" id="main">
-        <StateView kind="error" title="Admins only">
-          This area needs an admin account. Roles are enforced by the server.
-        </StateView>
+        <section className="surface pad gate" style={{ ['--accent' as string]: 'var(--red)' }}>
+          <StateView
+            kind="error"
+            title="Admins only"
+            action={
+              <div className="wrap-row" style={{ justifyContent: 'center' }}>
+                <Link to="/arena" className="pill solid sm">
+                  Back to Live Arena →
+                </Link>
+                {user ? null : (
+                  <Link to="/login" className="pill sm">
+                    Log in
+                  </Link>
+                )}
+              </div>
+            }
+          >
+            This area needs an admin account. Roles are checked by the server on every request, so this page cannot be unlocked from the browser.
+          </StateView>
+        </section>
       </main>
     )
   const run = async (event?: string) => {
