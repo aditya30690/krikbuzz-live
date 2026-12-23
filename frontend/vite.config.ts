@@ -29,8 +29,24 @@ function serviceWorker(): Plugin {
   }
 }
 
+/** Preloads the two Latin web fonts, so text is laid out once in its real face: the fallback's
+ *  different metrics made headings re-wrap and shift the page when the fonts swapped in. */
+function fontPreload(): Plugin {
+  return {
+    name: 'krikbuzz-font-preload',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_, ctx) {
+        const files = Object.keys(ctx.bundle ?? {}).filter((f) => /(archivo-latin-wdth|jetbrains-mono-latin-wght)-normal-.*\.woff2$/.test(f))
+        return files.map((f) => ({ tag: 'link', attrs: { rel: 'preload', as: 'font', type: 'font/woff2', crossorigin: '', href: `/${f}` }, injectTo: 'head' as const }))
+      },
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), serviceWorker()],
+  plugins: [react(), serviceWorker(), fontPreload()],
   server: {
     proxy: {
       '/api': api,

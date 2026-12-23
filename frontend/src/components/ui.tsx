@@ -46,7 +46,8 @@ export function Scramble({ text, active = true, delay = 0 }: { text: string; act
     }
   }, [text, active, reduced, delay])
   return (
-    <span className="scramble" ref={box} aria-label={text}>
+    <span className="scramble" ref={box}>
+      <span className="sr-only">{text}</span>
       <span className="final" aria-hidden="true">
         {text}
       </span>

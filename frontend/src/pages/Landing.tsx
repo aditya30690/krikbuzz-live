@@ -53,7 +53,23 @@ export default function Landing() {
     }
     addEventListener('pagehide', onHide)
     addEventListener('pageshow', onShow)
-    import('../three/experience')
+    // The scene is built on the visitor's first sign of activity (the poster ball stands in
+    // until then; on desktop any mouse movement starts it) or at idle: 3 s after load on
+    // desktop, ~5 s on phones and low-power devices, so a visitor who leaves at once never pays
+    // the ~4 s (throttled) build. A restore or a reload part-way down the story builds at once.
+    const wake = ['pointermove', 'pointerdown', 'touchstart', 'wheel', 'keydown', 'scroll'] as const
+    let started = false
+    let timer = 0
+    const begin = () => {
+      if (started) return
+      started = true
+      wake.forEach((ev) => removeEventListener(ev, begin))
+      window.clearTimeout(timer)
+      build()
+    }
+    const idle = () => (typeof requestIdleCallback === 'function' ? requestIdleCallback(begin, { timeout: 2000 }) : begin())
+    const build = () =>
+      import('../three/experience')
       .then(async (m) => {
         if (disposed) return
         if (!m.webglAvailable() || !glHost.current) return setGl('none')
@@ -64,8 +80,15 @@ export default function Landing() {
         window.dispatchEvent(new Event('scroll'))
       })
       .catch(() => setGl('none'))
+    if (life > 0 || window.scrollY > 0) begin()
+    else {
+      wake.forEach((ev) => addEventListener(ev, begin, { passive: true, once: true }))
+      timer = window.setTimeout(idle, lowPower() ? 5000 : 3000)
+    }
     return () => {
       disposed = true
+      window.clearTimeout(timer)
+      wake.forEach((ev) => removeEventListener(ev, begin))
       removeEventListener('pagehide', onHide)
       removeEventListener('pageshow', onShow)
       exp.current?.dispose()

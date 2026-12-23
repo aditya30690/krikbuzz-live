@@ -1,8 +1,8 @@
 # Production stack (runs on the server, not on the dev laptop): `docker compose up -d --build`.
 # Postgres and Redis run on the same VM as the API (private Docker network, no public ports):
 # DB round trips are sub-millisecond, which keeps the 2.5 s delivery cadence with wide margin.
-# ../.env: DATABASE_URL=postgresql://krikbuzz:${POSTGRES_PASSWORD}@postgres:5432/krikbuzz
-#          REDIS_URL=redis://redis:6379/0
+# Variables come from deploy/.env, a link to ../.env written by deploy/setup.sh (secrets are
+# generated on the server). Sized for a 1 GB VM with 2 GB swap; bigger machines just have room.
 name: krikbuzz
 
 x-api: &api
@@ -11,7 +11,7 @@ x-api: &api
   environment:
     APP_ENV: production
   restart: unless-stopped
-  mem_limit: 384m
+  mem_limit: 320m
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -33,19 +33,24 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:16-alpine
-    command: ["postgres", "-c", "shared_buffers=256MB", "-c", "effective_cache_size=1GB", "-c", "synchronous_commit=on", "-c", "max_connections=60"]
+    image: postgres:18-alpine
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "effective_cache_size=512MB", "-c", "synchronous_commit=on", "-c", "max_connections=60"]
     environment:
       POSTGRES_DB: krikbuzz
       POSTGRES_USER: krikbuzz
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-    volumes: [pg_data:/var/lib/postgresql/data, ./backups:/backups]
+    volumes: [pg_data:/var/lib/postgresql, ./backups:/backups] # Postgres 18 layout
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U krikbuzz -d krikbuzz"], interval: 5s, retries: 10 }
     restart: unless-stopped
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--protected-mode", "yes"]
+    # Private network only (no published port), and a password: protected mode without one
+    # would refuse the API containers.
+    command: ["sh", "-c", 'exec redis-server --save "" --appendonly no --maxmemory 64mb --requirepass "$$REDIS_PASSWORD"']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 10 }
     restart: unless-stopped
 

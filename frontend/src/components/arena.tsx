@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { ballChip, game, oversStr, rate, type Ball, type Innings } from '../lib/cricket'
 import { MATCH_ID, useLive, useLiveEvent } from '../lib/live'
 import { FX_LEVELS, useCelebrations, type FxLevel } from '../lib/prefs'
+import { fxArt, prepareFxArt } from '../lib/fxArt'
 import { useReducedMotion } from '../lib/theme'
 import { Crest, Icon, teamColor } from './brand'
 import { StateView, StatusDot } from './ui'
@@ -43,7 +44,7 @@ export function Scoreboard({ compact = false }: { compact?: boolean }) {
   const bg = <div className="bg" style={{ backgroundImage: 'url(/img/stadium.webp)' }} aria-hidden="true" />
   if (loading)
     return (
-      <section className="scoreboard" aria-busy="true" aria-label="Loading live scoreboard">
+      <section className="scoreboard" aria-busy="true" data-compact={compact || undefined} aria-label="Loading live scoreboard">
         {bg}
         <div className="sb-inner">
           <div>
@@ -640,6 +641,9 @@ function useCelebration(level: FxLevel) {
     }
   }, [])
   useEffect(() => {
+    if (level === 'full') prepareFxArt()
+  }, [level])
+  useEffect(() => {
     if (!fx?.event || level === 'off' || fx.seq <= handled) return
     handled = fx.seq
     sessionStorage.setItem(SEQ_KEY, String(fx.seq))
@@ -665,60 +669,45 @@ function useCelebration(level: FxLevel) {
   return { show, pulse }
 }
 
-// Ball flight drawn on one canvas: a seam-lit ball with a fading motion trail. FOUR skims low
-// along the turf to the rope, SIX climbs on a parabola into the lights; WICKET has no ball.
-function useBallFlight(ev: string, on: boolean) {
-  const canvas = useRef<HTMLCanvasElement>(null)
+// Ball flight: a pre-rendered ball sprite and a fading trail of copies, moved only with
+// transform (no per-frame painting). FOUR skims low to the rope; SIX climbs into the lights.
+function BallFlight({ ev }: { ev: 'FOUR' | 'SIX' }) {
+  const host = useRef<HTMLDivElement>(null)
+  const src = fxArt(`ball-${ev}`)
   useEffect(() => {
-    const c = canvas.current
-    if (!on || !c || ev === 'WICKET') return
-    const ctx = c.getContext('2d')
-    if (!ctx) return
+    const el = host.current
+    if (!el || !src) return
+    const kids = [...el.children] as HTMLElement[]
     const w = innerWidth
     const h = innerHeight
-    const dpr = Math.min(devicePixelRatio, w < 700 ? 1.5 : 2)
-    c.width = w * dpr
-    c.height = h * dpr
-    ctx.scale(dpr, dpr)
+    const size = Math.max(64, Math.min(w, h) * 0.13)
     const six = ev === 'SIX'
-    const r = Math.max(9, Math.min(w, h) * 0.022)
     const path = (t: number) =>
-      six ? { x: w * (0.12 + 0.8 * t), y: h * (0.86 - 1.25 * t + 0.95 * t * t), s: 1 + 0.6 * Math.sin(Math.PI * t) } : { x: w * (0.05 + 0.95 * t), y: h * (0.8 - 0.1 * t) + Math.sin(t * 9) * h * 0.012 * (1 - t), s: 1 }
-    const glow = six ? '255,210,120' : '150,175,255'
+      six ? [w * (0.12 + 0.8 * t), h * (0.86 - 1.25 * t + 0.95 * t * t), 1 + 0.6 * Math.sin(Math.PI * t)] : [w * (0.05 + 0.95 * t), h * (0.8 - 0.1 * t) + Math.sin(t * 9) * h * 0.012 * (1 - t), 1]
     let raf = 0
     const t0 = performance.now()
     const tick = (now: number) => {
       const t = Math.min(1, (now - t0) / 1100)
-      ctx.clearRect(0, 0, w, h)
-      for (let i = 14; i >= 0; i--) {
-        const k = Math.max(0, t - i * 0.018)
-        const q = path(k)
-        ctx.fillStyle = `rgba(${glow},${(0.32 * (1 - i / 15)).toFixed(3)})`
-        ctx.beginPath()
-        ctx.arc(q.x, q.y, r * q.s * (1 - i / 22), 0, Math.PI * 2)
-        ctx.fill()
-      }
-      const q = path(t)
-      const g = ctx.createRadialGradient(q.x - r * 0.35 * q.s, q.y - r * 0.35 * q.s, r * 0.1, q.x, q.y, r * q.s)
-      g.addColorStop(0, '#ff8a7a')
-      g.addColorStop(0.55, '#c0182c')
-      g.addColorStop(1, '#5a0710')
-      ctx.fillStyle = g
-      ctx.beginPath()
-      ctx.arc(q.x, q.y, r * q.s, 0, Math.PI * 2)
-      ctx.fill()
-      ctx.strokeStyle = 'rgba(255,240,220,0.85)'
-      ctx.lineWidth = Math.max(1, r * 0.12)
-      ctx.beginPath()
-      ctx.arc(q.x, q.y, r * q.s * 0.7, -0.9 + t * 14, 0.9 + t * 14)
-      ctx.stroke()
+      kids.forEach((k, i) => {
+        const [x, y, sc] = path(Math.max(0, t - i * 0.02))
+        const f = 1 - i / (kids.length + 2)
+        k.style.transform = `translate3d(${x - size / 2}px, ${y - size / 2}px, 0) scale(${sc * f})`
+        k.style.opacity = t >= 1 ? '0' : String(i ? 0.38 * f : 1)
+      })
       if (t < 1) raf = requestAnimationFrame(tick)
-      else ctx.clearRect(0, 0, w, h)
     }
     raf = requestAnimationFrame(tick)
+    kids.forEach((k) => (k.style.width = k.style.height = `${size}px`))
     return () => cancelAnimationFrame(raf)
-  }, [ev, on])
-  return canvas
+  }, [ev, src])
+  if (!src) return null
+  return (
+    <div className="cel-flight" ref={host} aria-hidden="true">
+      {Array.from({ length: 9 }, (_, i) => (
+        <img key={i} src={src} alt="" />
+      ))}
+    </div>
+  )
 }
 
 function Stumps() {
@@ -742,8 +731,6 @@ function Stumps() {
 
 function Celebration({ ball: show, level }: { ball: Ball; level: 'full' | 'minimal' }) {
   const reduced = useReducedMotion()
-  const ev = show.event ?? 'FOUR'
-  const canvas = useBallFlight(ev, !!show.event && level === 'full' && !reduced)
   if (!show.event) return null
   const f = FX[show.event]
   const sub = show.wicket ? `${show.wicket.playerOut.name} · ${show.wicket.kind}` : `${show.batter.name} · off ${show.bowler.name}`
@@ -763,10 +750,10 @@ function Celebration({ ball: show, level }: { ball: Ball; level: 'full' | 'minim
     <div className={`cel-full${reduced ? ' reduced' : ''}`} data-k={show.event} role="status" aria-live="polite" key={show.seq}>
       <div className="cel-tint" aria-hidden="true" />
       {show.event === 'SIX' ? <div className="cel-beams" aria-hidden="true" /> : null}
-      <canvas ref={canvas} aria-hidden="true" />
+      {show.event !== 'WICKET' && !reduced ? <BallFlight ev={show.event} /> : null}
       {show.event === 'WICKET' ? <Stumps /> : null}
       <div className="cel-word">
-        <b data-t={f.word}>{f.word}</b>
+        {fxArt(show.event) ? <img className="cel-art" src={fxArt(show.event)} alt={f.word} /> : <b>{f.word}</b>}
         <span>{sub}</span>
       </div>
     </div>,
