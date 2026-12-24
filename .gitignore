@@ -27,3 +27,7 @@ Thumbs.db
 .vscode/
 .idea/
 deploy/backups/
+
+# SSH key for the production server (never commit)
+.ssh/
+*.pem
