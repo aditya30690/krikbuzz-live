@@ -32,6 +32,7 @@ npm run dev                   # http://localhost:5173, proxies /api and /ws to :
 Load test: `python scripts/loadtest.py --url ws://127.0.0.1:8001/ws [--url ws://127.0.0.1:8002/ws] --clients 60 --seconds 60 --churn 10`
 
 Tests: `cd backend && pytest -q` (DB tests use a throwaway schema; skipped if no DATABASE_URL) · Lint: `ruff check .` and `cd frontend && npm run lint`.
+Browser auth E2E (signup, validation, refresh, logout, duplicate/wrong password, expired token, roles, passkeys via a virtual authenticator, forgot password): `cd frontend && node scripts/e2e-auth.mjs <baseUrl> [--mobile]` (passkeys need the configured origin, e.g. http://localhost:5173 or the HTTPS domain).
 
 ## Environment
 All configuration is via environment variables; see [.env.example](.env.example). No secrets are committed. In production the API refuses to start without a strong `JWT_SECRET`.
