@@ -59,6 +59,28 @@ def route(q: str, f: Facts) -> str | None:
     if _has(q, "run rate", "runrate", "crr"):
         rr = run_rate(cur.runs, cur.legal)
         return f"{team}'s run rate is {rr} ({cur.runs} runs in {overs_str(cur.legal)} overs)."
+    # Bowling side of "most runs" (checked first: "which bowler has conceded the most runs" was
+    # answered with the top run-scorer).
+    if _has(q, "conceded", "expensive", "leaked") or (
+        _has(q, "bowler", "bowlers", "bowled") and _has(q, "most runs", "runs")
+    ):
+        if cur.bowl:
+            bw = max(cur.bowl.values(), key=lambda b: (b.runs, -b.legal))
+            return (
+                f"{bw.name} has conceded the most runs this innings: {bw.runs} in "
+                f"{overs_str(bw.legal)} overs ({bw.wkts} wickets)."
+            )
+        return None
+    # Wickets fallen in the live innings (the model once answered from the previous innings).
+    if (
+        _has(q, "wickets", "wicket", "wkts")
+        and _has(q, "how many", "fallen", "down", "lost", "number of")
+        and not _has(q, "most", "best", "taken", "took")
+    ):
+        return (
+            f"{team} have lost {cur.wkts} wicket{'s' if cur.wkts != 1 else ''} this innings "
+            f"({cur.runs}/{cur.wkts} after {overs_str(cur.legal)} overs)."
+        )
     if _has(q, "top scorer", "top-scorer", "highest score", "most runs", "top score"):
         bt = max(cur.bat.values(), key=lambda b: (b.runs, -b.balls))
         return f"{bt.name} is {team}'s top scorer with {bt.runs} off {bt.balls} balls."

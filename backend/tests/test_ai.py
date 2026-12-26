@@ -507,3 +507,23 @@ async def test_local_json_mode_is_deterministic_and_schema_mode_is_not():
     await llm.complete("summary", "s", "q", max_tokens=5, budget=1, json_mode={"type": "object"})
     assert bodies[0]["temperature"] == 0.0 and bodies[0]["response_format"]["type"] == "json_object"
     assert bodies[1]["temperature"] > 0 and bodies[1]["response_format"]["type"] == "json_schema"
+
+
+async def test_router_answers_bowling_and_wicket_questions_from_the_live_innings(app):
+    """Regressions from production QA: 'which bowler has conceded the most runs' got the top
+    batter; 'how many wickets have fallen in this innings' was answered from the previous one."""
+    sim = sim_for(app)
+    for _ in range(14):
+        await sim.bowl()
+    async with app.state.sessionmaker() as db:
+        f = await load_facts(db, "demo")
+    cur = f.innings[f.state.innings]
+    worst = max(cur.bowl.values(), key=lambda b: (b.runs, -b.legal))
+    a = ask_mod.route("Which bowler has conceded the most runs this game?", f)
+    assert a.startswith(worst.name) and f"{worst.runs} in" in a and "conceded" in a
+    assert ask_mod.route("Who is the most expensive bowler?", f).startswith(worst.name)
+    w = ask_mod.route("How many wickets have fallen in this innings?", f)
+    assert f"lost {cur.wkts} wicket" in w and f"{cur.runs}/{cur.wkts}" in w
+    top = max(cur.bat.values(), key=lambda b: (b.runs, -b.balls))
+    assert ask_mod.route("Who has the most runs?", f).startswith(top.name)  # batting unchanged
+    assert "best figures" in ask_mod.route("Who has taken the most wickets?", f)
