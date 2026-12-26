@@ -55,23 +55,57 @@ SYSTEM = (
 )
 
 
+# A small local model rewrites one sentence per call (grammar-constrained JSON); it cannot
+# keep three sentences apart reliably in one reply.
+ONE_SYSTEM = (
+    "You are a TV cricket presenter. Rewrite the highlight sentence as one lively broadcast "
+    "sentence. Keep EVERY number and player name exactly as written (same digits, e.g. 4.0 "
+    "stays 4.0); add no new numbers, names, records or claims. "
+    'Reply with JSON only: {"text": "..."}'
+)
+ONE_SCHEMA = {
+    "type": "object",
+    "properties": {"text": {"type": "string", "maxLength": 220}},
+    "required": ["text"],
+}
+
+
+async def _rewrite(src: list[str], llm: LLM) -> tuple[list | None, str]:
+    local = getattr(llm, "leads_with", None) and llm.leads_with("summary", "local")
+    if not local:
+        reply = await llm.complete(
+            "summary", SYSTEM, "\n".join(src), max_tokens=600, budget=20, json_mode=True
+        )
+        data = json.loads(reply.text[reply.text.find("{") : reply.text.rfind("}") + 1])
+        return (data.get("highlights") if isinstance(data, dict) else None), reply.model
+    new, model = [], ""
+    for line in src:  # a failed line keeps its source sentence
+        try:
+            reply = await llm.complete(
+                "summary", ONE_SYSTEM, line, max_tokens=120, budget=20, json_mode=ONE_SCHEMA
+            )
+            data = json.loads(reply.text[reply.text.find("{") : reply.text.rfind("}") + 1])
+        except (AIUnavailable, ValueError):
+            new.append(None)
+            continue
+        new.append(data.get("text") if isinstance(data, dict) else None)
+        model = reply.model
+    return new, model
+
+
 async def summarise(i: Innings, llm: LLM) -> dict:
     head, src = headline(i), highlights(i)
     out, source, model = list(src), "template", None
     if llm.enabled("summary"):
         try:
-            reply = await llm.complete(
-                "summary", SYSTEM, "\n".join(src), max_tokens=600, budget=20, json_mode=True
-            )
-            data = json.loads(reply.text[reply.text.find("{") : reply.text.rfind("}") + 1])
-            new = data.get("highlights") if isinstance(data, dict) else None
+            new, model_used = await _rewrite(src, llm)
             if isinstance(new, list) and len(new) == 3:
                 kept = [
                     n if isinstance(n, str) and _consistent(n, s) else s
                     for n, s in zip(new, src, strict=True)
                 ]
                 if kept != src:
-                    out, source, model = kept, "ai", reply.model
+                    out, source, model = kept, "ai", model_used
         except (AIUnavailable, ValueError):
             pass
     return {"headline": head, "highlights": out, "source": source, "model": model}

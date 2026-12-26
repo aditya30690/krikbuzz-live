@@ -595,7 +595,7 @@ export function AskPanel() {
                 <span className="who">
                   Krikbuzz AI · match data only {x.a ? <CopyBtn text={x.a} /> : null}
                 </span>
-                {x.error ? <span className="error-text">{x.error}</span> : x.a ?? <span className="skeleton" style={{ display: 'inline-block', width: 160, height: 12 }} aria-label="Thinking" />}
+                {x.error ? <span className="error-text">{x.error}</span> : x.a ?? <><span className="skeleton" style={{ display: 'inline-block', width: 160, height: 12 }} aria-label="Thinking" /> <span className="muted" style={{ fontSize: 12 }}>Checking the match data; the on-server AI can take up to 40 s.</span></>}
               </div>
             </div>
           ))

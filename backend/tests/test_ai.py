@@ -321,6 +321,27 @@ async def test_summary_template_when_ai_unavailable(app):
     assert s["source"] == "template" and len(s["highlights"]) == 3
 
 
+async def test_local_model_rewrites_one_highlight_per_call(app):
+    end = await _finish_innings(sim_for(app))
+    async with app.state.sessionmaker() as db:
+        f = await load_facts(db, "demo", end["game"])
+    replies = iter(["Huge {}", "He hit 999 sixes!", AIUnavailable("yielded")])
+
+    class LocalFake(FakeLLM):
+        def leads_with(self, task, provider):
+            return provider == "local"
+
+    def one(task, user):
+        r = next(replies)
+        return r if isinstance(r, Exception) else json.dumps({"text": r.format(user)})
+
+    llm = LocalFake(one)
+    s = await summarise(f.innings[end["innings"]], llm)
+    src = [user for _, user in llm.calls]
+    assert len(src) == 3 and s["source"] == "ai"  # one sentence per call
+    assert s["highlights"] == [f"Huge {src[0]}", src[1], src[2]]  # bad/failed lines keep facts
+
+
 # ---------------------------------------------------------------- AI moderation
 async def _fan(client):
     email = f"ai_{uuid.uuid4().hex[:10]}@example.test"
