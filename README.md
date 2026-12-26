@@ -82,8 +82,8 @@ Full contract and formats: [ARCHITECTURE.md](ARCHITECTURE.md).
 | — | Scorecard download and match sharing (Stats page) | Done: plain-text scorecard built in the browser from the stored balls; Web Share sheet or copied link |
 | B3 | Voice Ask the Match | Done: browser speech recognition (Chrome, Edge, Safari) with optional spoken answers; hidden with a message where unsupported |
 
-## Password-reset email (optional)
-Without SMTP settings the reset form says email is not configured (no fake success). To enable it, set in `.env`:
+## Password-reset email
+Production sends reset links through Gmail SMTP (port 587, STARTTLS, app password; free). Verified 27 Dec: SMTP login accepted from the VM (235), reset request created a token and the send raised no error. Links are single use, expire in 30 minutes, retire older links and sign out every session. Without SMTP settings the reset form says email is not configured (no fake success). To enable it, set in `.env`:
 - Gmail: `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER=<your Gmail>`, `SMTP_PASSWORD=<16-character App Password>` (Google Account → Security → 2-Step Verification → App passwords), `MAIL_FROM=<your Gmail>`.
 - or Brevo (free): `SMTP_HOST=smtp-relay.brevo.com`, `SMTP_PORT=587`, SMTP login/key from Brevo.
 - `PUBLIC_URL` = the site's address (used in the link). For passkeys in production also set `WEBAUTHN_RP_ID` (bare domain) and `WEBAUTHN_ORIGINS`.
