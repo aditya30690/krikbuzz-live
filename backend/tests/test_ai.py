@@ -491,3 +491,19 @@ async def test_moderation_ai_sees_markup_as_plain_text_but_keeps_attribute_words
     assert moderation.for_ai('<img title="you utter idiot" src=x>') == "you utter idiot"
     assert moderation.for_ai("score 5 < 6 and 7 > 3") == "score 5 < 6 and 7 > 3"
     assert moderation.for_ai("<b></b>") == "<b></b>"  # nothing readable left: judge the raw text
+
+
+async def test_local_json_mode_is_deterministic_and_schema_mode_is_not():
+    """Regression: moderation verdicts must not flip between identical messages."""
+    bodies = []
+
+    async def handler(req):
+        bodies.append(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"block": false}'}}]})
+
+    llm = LLM("", "", default_chains("", "qwen"), local_url="http://llm:8080")
+    llm._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    await llm.complete("moderation", "s", "q", max_tokens=5, budget=1, json_mode=True)
+    await llm.complete("summary", "s", "q", max_tokens=5, budget=1, json_mode={"type": "object"})
+    assert bodies[0]["temperature"] == 0.0 and bodies[0]["response_format"]["type"] == "json_object"
+    assert bodies[1]["temperature"] > 0 and bodies[1]["response_format"]["type"] == "json_schema"

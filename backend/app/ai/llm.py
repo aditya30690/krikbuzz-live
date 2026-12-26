@@ -315,7 +315,11 @@ class LLM:
             body["response_format"] = {"type": "json_schema", "schema": json_mode}
             body["temperature"] = 0.6
         elif json_mode:
+            # Plain JSON mode = moderation verdicts and Ask answers: deterministic. At 0.2 the
+            # 1.5B model flipped on team trash talk ("Falcons are choking again" blocked in one
+            # run, allowed in the next); at 0 a 14-message set was 14/14 on two passes.
             body["response_format"] = {"type": "json_object"}
+            body["temperature"] = 0.0
         r = await self._http.post(
             f"{self.local_url}/v1/chat/completions", json=body, timeout=httpx.Timeout(None)
         )
