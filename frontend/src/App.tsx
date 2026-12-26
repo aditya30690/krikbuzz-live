@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import { ConnectionBanner, ErrorBoundary, StateView, TopBar } from './components/ui'
 import { AuthProvider } from './lib/auth'
 import { LiveProvider } from './lib/live'
@@ -6,7 +6,9 @@ import { usePath } from './lib/router'
 import Arena from './pages/Arena'
 import { AdminPage, AuthPage, ForgotPage, ProfilePage, ResetPage } from './pages/Account'
 
-const Landing = lazy(() => import('./pages/Landing'))
+// Eager: the landing is the entry page and only 11 KB. Lazy-loading it left the document one
+// viewport tall for ~1-3 s on first visit, so the first wheel notch or swipe had nothing to scroll.
+import Landing from './pages/Landing'
 
 const TITLES: Record<string, string> = {
   '/': 'Krikbuzz Live · every ball, live',
