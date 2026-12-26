@@ -161,7 +161,10 @@ await check('login with the right password', async () => {
   return until(`location.pathname === '/arena' && !!document.querySelector('.user-btn')`, 10000)
 })
 await check('a corrupted or expired token signs out cleanly (no crash)', async () => {
-  await js(`localStorage.setItem('kb.token', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4IiwiZXhwIjoxfQ.bad'), true`)
+  // An expired, unsigned token built at runtime (header.payload.'bad'): never a real credential.
+  const part = (o) => Buffer.from(JSON.stringify(o)).toString('base64url')
+  const fake = `${part({ alg: 'HS256' })}.${part({ sub: 'x', exp: 1 })}.bad`
+  await js(`localStorage.setItem('kb.token', '${fake}'), true`)
   await send('Page.reload')
   await sleep(2500)
   return !(await loggedIn()) && (await js(`!!document.querySelector('#main')`))

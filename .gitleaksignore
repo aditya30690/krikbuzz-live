@@ -1,0 +1,6 @@
+# Verified false positives in history (gitleaks fingerprints). Nothing else is ignored.
+# 1. .env.example: an EMPTY placeholder `JWT_SECRET=`; the generic rule read the next line's name.
+5595d9f1db6bd18ab52e8e68430630f010c539b4:.env.example:generic-api-key:11
+# 2. e2e test: a deliberately broken, expired fake JWT ({"sub":"x","exp":1}, signature "bad");
+#    the script now builds it at runtime.
+98b49671d79839c49646a0964d6a271330b9b7da:frontend/scripts/e2e-auth.mjs:generic-api-key:164
