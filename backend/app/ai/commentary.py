@@ -134,6 +134,45 @@ def _acts(surname: str, verbs: str, low: str) -> bool:
     return bool(re.search(rf"\b{re.escape(surname)}\b\W+(?:\w+\W+)?(?:{verbs})\b", low))
 
 
+_W = {
+    "four": re.compile(r"\b(four|boundary|boundaries)\b"),
+    "six": re.compile(r"\b(six|sixes|maximum)\b"),
+    "wicket": re.compile(r"\b(out(?! of)|wicket|bowled|caught|lbw|stumped|dismiss\w*|departs)\b"),
+    "runs": re.compile(r"\b(single|singles|two|three|couple|double|\d+ runs?|scores?|adds?)\b"),
+    "dot": re.compile(r"\b(dot|no run|nothing|beaten|defends?|blocks?|misses|leaves?)\b"),
+    "wide": re.compile(r"\bwides?\b"),
+    "noball": re.compile(r"\bno[- ]ball|free hit\b"),
+    "bye": re.compile(r"\b(leg[- ])?byes?\b"),
+}
+
+
+def consistent(line: str, b: dict) -> bool:
+    """The line must describe THIS delivery's outcome: no four on a dot ball, no wicket that did
+    not happen, the right kind of extra. (Small models confuse outcomes; this rejects them.)"""
+    low = line.lower()
+    has = {k: bool(r.search(low)) for k, r in _W.items()}
+    ex, wk, ev = b.get("extras"), b.get("wicket"), b.get("event")
+    if bool(wk) != has["wicket"]:
+        return False
+    if ex:
+        kind = {"wide": "wide", "noball": "noball"}.get(ex["type"], "bye")
+        # A wicket off an extra (run out off a no-ball, stumped off a wide) may name just it.
+        return (has[kind] or bool(wk)) and not (has["six"] and ev != "SIX")
+    if has["wide"] or has["noball"] or has["bye"]:
+        return False
+    if ev == "FOUR":
+        return has["four"] and not has["six"]
+    if ev == "SIX":
+        return has["six"] and not (has["four"] and "four" in low.split())
+    if has["four"] or has["six"]:
+        return False
+    if b["runs"] == 0 and not wk:
+        return not has["runs"]
+    if b["runs"] > 0:
+        return not has["dot"] and (b["runs"] == 1 or "single" not in low)
+    return True
+
+
 def grounded(line: str, b: dict) -> bool:
     """Numbers and player names in an AI line must come from this ball's data."""
     if not numbers(line) <= numbers(ball_line(b)):
@@ -148,7 +187,10 @@ def grounded(line: str, b: dict) -> bool:
             return False
     # Roles: the bowler never "hits"/"scores"; the batter never "bowls"/"concedes".
     bowler, batter = (b[k]["name"].lower().split()[-1] for k in ("bowler", "batter"))
-    if _acts(bowler, _BAT_VERBS, low) or _acts(batter, _BOWL_VERBS, low):
+    bowl_verbs = _BOWL_VERBS
+    if (b.get("wicket") or {}).get("kind") == "bowled":  # "Mehta is bowled!" is passive
+        bowl_verbs = bowl_verbs.replace("|bowled", "")
+    if _acts(bowler, _BAT_VERBS, low) or _acts(batter, bowl_verbs, low):
         return False
     # The team total must never read as a player's own score ("Mehta moves to 31").
     total = str(b["score"]["runs"])
@@ -156,7 +198,7 @@ def grounded(line: str, b: dict) -> bool:
         for part in p["name"].lower().split() if p else ():
             if re.search(rf"\b{re.escape(part)}\b\W+(?:\w+\W+){{0,2}}{total}\b", low):
                 return False
-    return 0 < len(line) <= MAX_LEN
+    return 0 < len(line) <= MAX_LEN and consistent(line, b)
 
 
 # ---------------------------------------------------------------- templates (labelled)
@@ -216,16 +258,35 @@ SYSTEM = (
 )
 
 
+def describe(b: dict) -> str:
+    """One delivery in plain words (small local models misread the compact line format)."""
+    s, ex, wk = b["score"], b.get("extras"), b.get("wicket")
+    if wk:
+        what = f"WICKET: {wk['playerOut']['name']} is out, {wk['kind']}"
+    elif ex:
+        what = outcome(b)
+    elif b["event"] in ("FOUR", "SIX"):
+        what = f"{b['event']} runs to {b['batter']['name']}, hit over or to the boundary"
+    elif b["runs"] == 0:
+        what = "dot ball, no run scored"
+    else:
+        what = f"{b['batter']['name']} takes {b['runs']} run{'s' if b['runs'] > 1 else ''}"
+    return (
+        f"Over {b['label']}. {b['bowler']['name']} bowls to {b['batter']['name']}. "
+        f"Result: {what}. Team score now {b['battingTeam']} {s['runs']}/{s['wickets']}."
+    )
+
+
 # Small local models follow a JSON schema (enforced by the server's grammar) far better than a
 # line format, so they get one key per delivery.
 LOCAL_SYSTEM = (
-    "You are a lively TV cricket commentator. Each input line is one delivery: "
-    "seq|over.ball|bowler X, batter Y|outcome|team score. For EACH delivery write one short, vivid "
-    "sentence (max 16 words) using ONLY the names, outcome and score on that line. The batter "
-    "plays the shot and scores the runs; the bowler bowls dots and takes wickets. Mention the "
-    "team score only on boundaries and wickets. Never add other numbers or names. Reply as JSON "
-    'mapping each seq to its sentence, e.g. {"101": "Sharma beats the bat, a tidy dot ball.", '
-    '"102": "Khan drives it through the covers for FOUR! MON 54/2."}'
+    "You are a lively TV cricket commentator. Each input line is '<id>: <one delivery>'. For "
+    "each delivery write ONE short, vivid sentence (max 14 words) that states exactly its Result. "
+    "The batter hits and scores runs; the bowler bowls, beats the bat and takes wickets. Use only "
+    "the names and numbers given; do not invent anything. Never say four, six or boundary unless "
+    "the Result says so; never say out or wicket unless the Result says so. Reply as JSON "
+    'mapping each id to its sentence, e.g. {"101": "Sharma beats the bat, a tidy dot ball.", '
+    '"102": "Khan drives it through the covers for FOUR!"}'
 )
 
 
@@ -271,6 +332,9 @@ class CommentaryService:
     # Called inside the delivery transaction: in-memory only, never blocks.
     def annotate(self, b: dict) -> tuple[str, str, str | None]:
         hit = self.cache.pop(b["seq"], None)
+        if hit and hit[0] == fingerprint(b) and hit[1] is None:  # AI line was rejected
+            self.stats["template"] += 1
+            return template(b), "template", None
         if hit and hit[0] == fingerprint(b):
             self.stats["ai"] += 1
             return hit[1], "ai", hit[2]
@@ -300,7 +364,7 @@ class CommentaryService:
         reply = await self.llm.complete(
             "commentary",
             LOCAL_SYSTEM if local else SYSTEM,
-            "\n".join(ball_line(b) for b in todo.values()),
+            "\n".join((f"{q}: {describe(b)}" if local else ball_line(b)) for q, b in todo.items()),
             max_tokens=60 * len(todo) if local else 6000,
             budget=30,
             json_mode=batch_schema(todo) if local else False,
@@ -308,18 +372,26 @@ class CommentaryService:
         lines = parse_batch(reply.text, todo)
         self.stats["batches"] += 1
         self.stats["rejected_lines"] += len(todo) - len(lines)
+        for seq, b in todo.items():  # rejected: settle as a labelled template, do not retry
+            if seq not in lines:
+                self.cache[seq] = (fingerprint(b), None, None)
         for seq, text in lines.items():
             self.cache[seq] = (fingerprint(todo[seq]), text, reply.model)
         return len(lines)
 
     async def run(self) -> None:
         loop = asyncio.get_running_loop()
+        delay = 2.0
         while True:
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(delay)
+            delay = 2.0
             if not self.sim.is_leader or loop.time() < self._backoff_until:
                 continue
             try:
+                calls = self.stats["batches"]
                 await self.plan_once()
+                if self.stats["batches"] > calls:  # still filling the window: go again soon
+                    delay = 0.05
             except AIUnavailable as exc:
                 log.warning("commentary batch unavailable (%s); templates meanwhile", exc)
                 self._backoff_until = loop.time() + 20

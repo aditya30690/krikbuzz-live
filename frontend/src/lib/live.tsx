@@ -216,6 +216,65 @@ export function useLive() {
   return v
 }
 
+/** Load a REST resource that must recover by itself: retries with backoff after a failure
+ *  (2, 4, 8, 16, then every 30 s), and reloads when the live feed reconnects, the browser comes
+ *  back online or the tab becomes visible after an error. Data already shown is kept; `error` is
+ *  set only while nothing could be loaded yet. `path` null = do not load (e.g. signed out). */
+export function useResource<T>(path: string | null, onData: (d: T) => void) {
+  const { status } = useLive()
+  const [error, setError] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
+  const [tick, setTick] = useState(0)
+  const fails = useRef(0)
+  const cb = useRef(onData)
+  useEffect(() => {
+    cb.current = onData
+  })
+  const retry = useCallback(() => setTick((t) => t + 1), [])
+  useEffect(() => {
+    if (!path) return
+    const ctl = new AbortController()
+    let timer = 0
+    api<T>(path, { signal: ctl.signal })
+      .then((d) => {
+        fails.current = 0
+        setError(null)
+        setLoaded(true)
+        cb.current(d)
+      })
+      .catch((e: Error) => {
+        if (e.name === 'AbortError') return
+        fails.current += 1
+        setError(e.message)
+        timer = window.setTimeout(retry, Math.min(30_000, 1000 * 2 ** fails.current))
+      })
+    return () => {
+      ctl.abort()
+      clearTimeout(timer)
+    }
+  }, [path, tick, retry])
+  // A reconnect after an outage may have missed events: reload once the feed is live again.
+  const wasDown = useRef(false)
+  useEffect(() => {
+    if (status === 'reconnecting' || status === 'offline') wasDown.current = true
+    else if (status === 'live' && wasDown.current) {
+      wasDown.current = false
+      retry()
+    }
+  }, [status, retry])
+  useEffect(() => {
+    if (!error) return
+    const again = () => document.visibilityState === 'visible' && retry()
+    window.addEventListener('online', again)
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      window.removeEventListener('online', again)
+      document.removeEventListener('visibilitychange', again)
+    }
+  }, [error, retry])
+  return { error: loaded ? null : error, loaded, retry }
+}
+
 /** Subscribe to non-ball WebSocket events (chat, leaderboard, summary). */
 export function useLiveEvent(type: string, fn: (e: LiveEvent) => void) {
   const { subscribe } = useLive()

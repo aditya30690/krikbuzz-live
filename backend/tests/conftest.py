@@ -21,6 +21,8 @@ os.environ["APP_ENV"] = "test"
 os.environ["SIMULATOR_ENABLED"] = "false"  # tests drive the simulator explicitly
 os.environ["GROQ_API_KEY"] = ""  # tests never call real AI providers
 os.environ["GEMINI_API_KEY"] = ""
+for _k in ("MISTRAL_API_KEY", "AZURE_OPENAI_KEY", "LOCAL_LLM_URL", "LOCAL_LLM_MODEL"):
+    os.environ[_k] = ""
 os.environ["VAPID_PUBLIC_KEY"] = ""  # tests never send real push messages
 os.environ["VAPID_PRIVATE_KEY"] = ""
 os.environ["VAPID_SUBJECT"] = ""

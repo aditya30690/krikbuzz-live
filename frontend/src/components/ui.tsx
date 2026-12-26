@@ -123,6 +123,24 @@ export function StateView({ kind, title, children, action }: { kind: 'loading' |
   )
 }
 
+/** A section whose data could not load yet: says what happened, that it retries by itself,
+ *  and offers an immediate retry. Never shown once data has loaded. */
+export function RetryState({ title, error, retry }: { title: string; error: string; retry: () => void }) {
+  return (
+    <StateView
+      kind="error"
+      title={title}
+      action={
+        <button type="button" className="pill sm" onClick={retry}>
+          Retry now
+        </button>
+      }
+    >
+      {error} Retrying automatically.
+    </StateView>
+  )
+}
+
 function useOutside<T extends HTMLElement>(open: boolean, close: () => void) {
   const ref = useRef<T>(null)
   useEffect(() => {

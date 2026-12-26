@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { BUCKETS, nextOpenOver, type Bucket } from '../lib/cricket'
-import { MATCH_ID, useLive, useLiveEvent } from '../lib/live'
+import { MATCH_ID, useLive, useLiveEvent, useResource } from '../lib/live'
 import { Link } from '../lib/router'
 import { useOnline } from '../lib/pwa'
 import { speak, speechOutSupported, stopSpeaking, useVoice, voiceSupported } from '../lib/speech'
 import { Avatar, Icon } from './brand'
-import { StateView } from './ui'
+import { RetryState, StateView } from './ui'
 
 export type Prediction = { id: number; game: number; innings: number; over: number; bucket: Bucket; status: 'pending' | 'settled' | 'void'; points: number | null; overRuns: number | null; createdAt: string }
 type Row = { rank: number; userId: string; name: string; points: number; settled: number; exact: number }
@@ -32,19 +32,12 @@ function LoginPrompt({ what }: { what: string }) {
 export function usePredictions() {
   const { user } = useAuth()
   const [mine, setMine] = useState<Prediction[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const load = useCallback(() => {
-    if (!user) return setMine(null)
-    api<{ predictions: Prediction[] }>(`/api/matches/${MATCH_ID}/predictions`)
-      .then((r) => {
-        setMine(r.predictions)
-        setError(null)
-      })
-      .catch((e: Error) => setError(e.message))
+  const { error, retry } = useResource<{ predictions: Prediction[] }>(user ? `/api/matches/${MATCH_ID}/predictions` : null, (r) => setMine(r.predictions))
+  useEffect(() => {
+    if (!user) setMine(null)
   }, [user])
-  useEffect(load, [load])
-  useLiveEvent('leaderboard', load) // an over was settled: refresh my points
-  return { mine, error, reload: load }
+  useLiveEvent('leaderboard', retry) // an over was settled: refresh my points
+  return { mine, error, reload: retry }
 }
 
 const BUCKET_COLORS: Record<Bucket, string> = { '0-5': 'var(--mon)', '6-10': 'var(--thr)', '11+': 'var(--red)' }
@@ -241,26 +234,21 @@ export function PredictionList({ items }: { items: Prediction[] }) {
 export function useLeaderboard() {
   const [rows, setRows] = useState<Row[] | null>(null)
   const [players, setPlayers] = useState(0)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    api<{ leaderboard: Row[]; players: number }>(`/api/matches/${MATCH_ID}/leaderboard`)
-      .then((r) => {
-        setRows(r.leaderboard)
-        setPlayers(r.players)
-      })
-      .catch((e: Error) => setError(e.message))
-  }, [])
+  const { error, retry } = useResource<{ leaderboard: Row[]; players: number }>(`/api/matches/${MATCH_ID}/leaderboard`, (r) => {
+    setRows(r.leaderboard)
+    setPlayers(r.players)
+  })
   useLiveEvent('leaderboard', (e) => {
     setRows((e.leaderboard as Row[]) ?? [])
     setPlayers((e.players as number) ?? 0)
   })
-  return { rows, players, error }
+  return { rows, players, error, retry }
 }
 
 export function Leaderboard({ limit = 10 }: { limit?: number }) {
   const { user } = useAuth()
-  const { rows, players, error } = useLeaderboard()
-  if (error) return <StateView kind="error" title="Leaderboard unavailable">{error}</StateView>
+  const { rows, players, error, retry } = useLeaderboard()
+  if (error && !rows) return <RetryState title="Leaderboard is reconnecting" error={error} retry={retry} />
   if (!rows) return <div className="skeleton" style={{ height: 200 }} />
   if (!rows.length) return <StateView kind="empty" title="No points yet">Points appear when the first predicted over ends.</StateView>
   const podium = limit >= 10 && rows.length >= 3 ? rows.slice(0, 3) : []
@@ -324,7 +312,6 @@ type Chat = { type: 'chat'; id: number; user: { id: string; name: string }; text
 export function ChatPanel() {
   const { user } = useAuth()
   const [msgs, setMsgs] = useState<Chat[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [text, setText] = useState('')
   const [sendErr, setSendErr] = useState<string | null>(null)
   const [wait, setWait] = useState(0)
@@ -342,7 +329,7 @@ export function ChatPanel() {
     fresh.forEach((x) => seen.current.add(x.id))
     if (initial) loaded.current = true
     else if (loaded.current && fresh.length && !stick.current) setUnread((n) => n + fresh.length)
-    if (fresh.length || initial) setMsgs((prev) => [...(prev ?? []), ...fresh].slice(-200))
+    if (fresh.length || initial) setMsgs((prev) => [...(prev ?? []), ...fresh].sort((a, b) => a.id - b.id).slice(-200))
   }, [])
   const jump = () => {
     const el = box.current
@@ -355,11 +342,8 @@ export function ChatPanel() {
     input.current?.focus()
   }
 
-  useEffect(() => {
-    api<{ messages: Chat[] }>(`/api/matches/${MATCH_ID}/chat?limit=60`)
-      .then((r) => add(r.messages, true))
-      .catch((e: Error) => setError(e.message))
-  }, [add])
+  // Reloads after a reconnect too: messages missed while offline are merged (deduped by id).
+  const history = useResource<{ messages: Chat[] }>(`/api/matches/${MATCH_ID}/chat?limit=60`, (r) => add(r.messages, true))
   useLiveEvent('chat', (e) => add([e as unknown as Chat]))
 
   useEffect(() => {
@@ -414,8 +398,8 @@ export function ChatPanel() {
           if (stick.current) setUnread(0)
         }}
       >
-        {error ? (
-          <StateView kind="error" title="Chat unavailable">{error}</StateView>
+        {history.error && !msgs ? (
+          <RetryState title="Chat is reconnecting" error={history.error} retry={history.retry} />
         ) : !msgs ? (
           <StateView kind="loading" title="Loading chat" />
         ) : !msgs.length ? (

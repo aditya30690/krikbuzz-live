@@ -137,9 +137,9 @@ async def test_lookahead_ai_lines_are_used_and_divergence_falls_back(app, client
     sim = sim_for(app)
     await sim.bowl()
 
-    def write(task, user):  # a well-behaved model: grounded line per input
+    def write(task, user):  # a well-behaved model: grounded, outcome-true line per input
         return "\n".join(
-            f"{ln.split('|')[0]}|{ln.split('|')[2].split(', batter ')[1]} faces it."
+            f"{ln.split('|')[0]}|{ln.split('|')[3]} for {ln.split('|')[2].split(', batter ')[1]}."
             for ln in user.splitlines()
         )
 
@@ -150,7 +150,8 @@ async def test_lookahead_ai_lines_are_used_and_divergence_falls_back(app, client
         assert await svc.plan_once() == BATCH
         assert await svc.plan_once() == 0  # window full: no extra AI call
         b = await sim.bowl()
-        assert b["commentary"] == {"text": f"{b['batter']['name']} faces it.", "source": "ai"}
+        assert b["commentary"]["source"] == "ai"
+        assert b["commentary"]["text"].endswith(f" for {b['batter']['name']}.")
         r = await client.get(f"/api/matches/demo/balls?since={b['seq'] - 1}")
         assert r.json()["balls"][0]["commentary"]["source"] == "ai"
         forced = await sim.bowl(forced="six")  # future changed: stale lines dropped
@@ -412,3 +413,18 @@ async def test_mistral_leads_each_task_with_its_own_model():
     reply = await llm.complete("ask", "s", "q", max_tokens=5, budget=2)
     assert reply.model == "mistral:mistral-small-latest"
     assert seen == [("api.mistral.ai", "Bearer mk", "mistral-small-latest")]
+
+
+def test_consistent_rejects_wrong_outcomes():
+    from app.ai.commentary import consistent
+
+    dot = _ball(runs=0, runsBat=0, boundary=False, event="")
+    assert consistent("Bhatt beats the bat, a tidy dot ball.", dot)
+    assert not consistent("Mehta pushes a single.", dot)
+    assert not consistent("Mehta drives for four!", dot)
+    assert consistent("Mehta drives it for four!", _ball())
+    assert not consistent("Mehta is caught at slip!", _ball())
+    wk = _ball(runs=0, runsBat=0, boundary=False, event="", wicket={"kind": "bowled"})
+    assert consistent("Bhatt knocks the stumps over, Mehta is bowled!", wk)
+    assert not consistent("Mehta defends, no run.", wk)
+    assert consistent("A wide from Bhatt.", _ball(extras={"type": "wide", "runs": 1}))

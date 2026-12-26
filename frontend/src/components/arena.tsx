@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { api } from '../lib/api'
 import { ballChip, game, oversStr, rate, type Ball, type Innings } from '../lib/cricket'
-import { MATCH_ID, useLive, useLiveEvent } from '../lib/live'
+import { MATCH_ID, useLive, useLiveEvent, useResource } from '../lib/live'
 import { FX_LEVELS, useCelebrations, type FxLevel } from '../lib/prefs'
 import { fxArt, prepareFxArt } from '../lib/fxArt'
 import { useReducedMotion } from '../lib/theme'
 import { Crest, Icon, teamColor } from './brand'
-import { StateView, StatusDot } from './ui'
+import { RetryState, StateView, StatusDot } from './ui'
 
 export function useCurrentGame() {
   const { balls } = useLive()
@@ -569,15 +568,10 @@ type Summary = { type: 'summary'; game: number; innings: number; headline: strin
 
 export function Summaries() {
   const [items, setItems] = useState<Summary[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [all, setAll] = useState(false)
-  useEffect(() => {
-    api<{ summaries: Summary[] }>(`/api/matches/${MATCH_ID}/summaries`)
-      .then((r) => setItems(r.summaries))
-      .catch((e: Error) => setError(e.message))
-  }, [])
-  useLiveEvent('summary', (e) => setItems((s) => [e as unknown as Summary, ...(s ?? [])].slice(0, 10)))
-  if (error) return <StateView kind="error" title="Summaries unavailable">{error}</StateView>
+  const { error, retry } = useResource<{ summaries: Summary[] }>(`/api/matches/${MATCH_ID}/summaries`, (r) => setItems(r.summaries))
+  useLiveEvent('summary', (e) => setItems((s) => [e as unknown as Summary, ...(s ?? []).filter((x) => x.game !== e.game || x.innings !== e.innings)].slice(0, 10)))
+  if (error && !items) return <RetryState title="Summaries are reconnecting" error={error} retry={retry} />
   if (!items) return <div className="skeleton" style={{ height: 120 }} />
   if (!items.length) return <StateView kind="empty" title="No innings completed yet">A summary with three highlights appears the moment an innings ends.</StateView>
   return (

@@ -142,6 +142,7 @@ async def answer(question: str, f: Facts, llm: LLM) -> tuple[str, str]:
             max_tokens=700,
             budget=12,
             json_mode=True,
+            cap=30,  # a slow local model may take longer, but never more than 30 s
         )
     except AIUnavailable:
         return "Ask the Match is busy right now; please try again in a moment.", "refusal"
