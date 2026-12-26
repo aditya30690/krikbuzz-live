@@ -1,5 +1,5 @@
 #!/bin/sh
-# Nightly database backup on the server (cron: 15 3 * * * /opt/krikbuzz/deploy/backup.sh).
+# Nightly database backup on the server (cron, installed by setup.sh: 15 3 * * * <repo>/deploy/backup.sh).
 # Keeps 7 days of compressed dumps in deploy/backups (git-ignored).
 set -eu
 cd "$(dirname "$0")"

@@ -76,6 +76,8 @@ if ! grep -q '^VAPID_PRIVATE_KEY=.' ../.env; then
 fi
 
 # 6. Nightly backup at 03:15, kept 7 days.
-( crontab -l 2>/dev/null | grep -v 'deploy/backup.sh'; echo "15 3 * * * $ROOT/deploy/backup.sh" ) | crontab -
+# (`|| true`: under `set -e` an empty crontab made grep exit 1 and skipped the install.)
+{ crontab -l 2>/dev/null | grep -v 'deploy/backup.sh' || true; echo "15 3 * * * $ROOT/deploy/backup.sh"; } | crontab -
+crontab -l | grep -q 'deploy/backup.sh' || { echo "Backup cron was not installed."; exit 1; }
 echo "Setup done. Next: add GROQ_API_KEY / GEMINI_API_KEY to $ROOT/.env, optionally run"
 echo "deploy/migrate-neon.sh, then start:  cd $ROOT/deploy && sudo docker compose up -d --build"
