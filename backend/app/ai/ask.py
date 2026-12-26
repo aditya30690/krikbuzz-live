@@ -101,7 +101,7 @@ SYSTEM = (
 )
 
 
-def focus(f: Facts, question: str, keep: int = 14) -> str:
+def focus(f: Facts, question: str, keep: int = 6) -> str:
     """A slow local model reads ~20 tokens/s: give it the match/innings basics plus the facts
     sharing the most words with the question (verification still uses every fact)."""
     q = set(re.findall(r"[a-z]+", question.lower())) - {"the", "a", "of", "in", "is", "who", "what"}
@@ -152,7 +152,7 @@ async def answer(question: str, f: Facts, llm: LLM) -> tuple[str, str]:
             max_tokens=700,
             budget=12,
             json_mode=True,
-            cap=30,  # a slow local model may take longer, but never more than 30 s
+            cap=40,  # a slow local model may take longer, but never more than 40 s
         )
     except AIUnavailable:
         return "Ask the Match is busy right now; please try again in a moment.", "refusal"

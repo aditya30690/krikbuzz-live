@@ -116,6 +116,31 @@ async def test_llm_keeps_daily_reserve_and_skips_keyless_providers():
     await keyless.aclose()
 
 
+async def test_interactive_call_preempts_background_local_work():
+    llm = LLM(
+        "",
+        "",
+        {"commentary": [Model("local", "q")], "ask": [Model("local", "q")]},
+        local_url="http://llm",
+    )
+    started = asyncio.Event()
+
+    async def fake_call(m, system, user, max_tokens, json_mode):
+        if user == "slow":
+            started.set()
+            await asyncio.sleep(30)
+        return Reply("ok", m.label)
+
+    llm._call = fake_call
+    bg = asyncio.create_task(llm.complete("commentary", "s", "slow", max_tokens=5, budget=60))
+    await started.wait()
+    assert (await llm.complete("ask", "s", "q", max_tokens=5, budget=5)).text == "ok"
+    with pytest.raises(AIUnavailable):  # the background call yielded and can retry later
+        await bg
+    assert llm.chains["ask"][0].available() and llm.interactive == 0
+    await llm.aclose()
+
+
 # ---------------------------------------------------------------- commentary
 async def test_projection_matches_what_is_actually_bowled(app):
     sim = sim_for(app)

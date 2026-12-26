@@ -121,7 +121,7 @@ async def ai_verdict(text: str, llm) -> str | None:
         return None
     try:
         reply = await llm.complete(
-            "moderation", AI_SYSTEM, text, max_tokens=300, budget=2.5, json_mode=True, cap=6
+            "moderation", AI_SYSTEM, text, max_tokens=300, budget=2.5, json_mode=True, cap=9
         )
         data = json.loads(reply.text[reply.text.find("{") : reply.text.rfind("}") + 1])
     except ContentFiltered:  # the provider's own safety system refused it: block

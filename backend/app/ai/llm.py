@@ -90,6 +90,7 @@ class LLM:
         self.local_url = local_url.rstrip("/")
         self.mistral_key = mistral_key
         self.interactive = 0  # Ask/moderation calls in flight: background work yields to them
+        self._background: set[asyncio.Task] = set()  # in-flight background calls (pre-emptible)
         keys = {
             "groq": groq_key,
             "gemini": gemini_key,
@@ -128,13 +129,28 @@ class LLM:
         start = time.monotonic()
         if task in ("ask", "moderation"):
             self.interactive += 1
+            # A CPU-bound local model serves one request at a time well: a fan waiting on an
+            # answer pre-empts background commentary/summaries (they retry later).
+            for t in list(self._background):
+                t.cancel()
             try:
                 return await self._complete(
                     task, system, user, max_tokens, budget, json_mode, cap, start
                 )
             finally:
                 self.interactive -= 1
-        return await self._complete(task, system, user, max_tokens, budget, json_mode, cap, start)
+        inner = asyncio.ensure_future(
+            self._complete(task, system, user, max_tokens, budget, json_mode, cap, start)
+        )
+        self._background.add(inner)
+        try:
+            await asyncio.wait({inner})
+        finally:
+            self._background.discard(inner)
+            inner.cancel()
+        if inner.cancelled():
+            raise AIUnavailable("yielded to an interactive request")
+        return inner.result()
 
     def leads_with(self, task: str, provider: str) -> bool:
         m = next((m for m in self.chains.get(task, []) if m.available()), None)
@@ -159,8 +175,9 @@ class LLM:
                 raise
             except TimeoutError:
                 last_err = f"{m.label} timed out"
-                m.failures += 1
-                m.bench(min(60, 5 * 2**m.failures))
+                if m.provider != "local":  # a slow answer from our own server is no rate limit
+                    m.failures += 1
+                    m.bench(min(60, 5 * 2**m.failures))
             except AIUnavailable as exc:
                 last_err = str(exc)
             log.info("ai fallback for %s: %s", task, last_err)
