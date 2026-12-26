@@ -32,6 +32,9 @@ log = logging.getLogger("krikbuzz.commentary")
 # local model uses smaller batches (COMMENTARY_BATCH / COMMENTARY_LOW_WATER in the environment).
 BATCH = int(os.environ.get("COMMENTARY_BATCH", "120"))
 LOW_WATER = int(os.environ.get("COMMENTARY_LOW_WATER", "40"))  # refill below this many lines
+# Plan no closer than this many balls ahead. A model slower than the cadence (CPU-only local
+# model: ~4 s per line vs a ball every 2.5 s) must write for a ball it can still reach in time.
+LEAD = int(os.environ.get("COMMENTARY_LEAD", "1"))
 MAX_LEN = 160
 
 
@@ -356,8 +359,9 @@ class CommentaryService:
             ahead += 1
         if ahead >= LOW_WATER:
             return 0
-        future = project(self.sim.match_id, state, last, last + ahead + BATCH)
-        todo = {b["seq"]: b for b in future if b["seq"] not in self.cache}
+        start = last + max(ahead + 1, LEAD)
+        future = project(self.sim.match_id, state, last, start + BATCH - 1)
+        todo = {b["seq"]: b for b in future if b["seq"] >= start and b["seq"] not in self.cache}
         chain = getattr(self.llm, "chains", {}).get("commentary", [])
         local = next((m for m in chain if m.available()), None)
         local = local is not None and local.provider == "local"
