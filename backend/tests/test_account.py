@@ -132,7 +132,10 @@ async def test_change_password_revokes_old_sessions(client):
 
 
 # ---------------------------------------------------------------- forgot / reset
-async def test_forgot_is_honest_when_email_not_configured(client):
+async def test_forgot_is_honest_when_email_not_configured(client, monkeypatch):
+    s = get_settings()  # independent of a developer's own SMTP settings in .env
+    monkeypatch.setattr(s, "smtp_host", "")
+    monkeypatch.setattr(s, "mail_from", "")
     r = await client.post("/api/auth/forgot", json={"email": "nobody@example.test"})
     assert r.status_code == 503 and "not configured" in r.json()["detail"]
 

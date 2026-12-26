@@ -478,3 +478,16 @@ def test_consistent_rejects_wrong_outcomes():
     one = _ball(runs=1, runsBat=1, boundary=False, event="")
     assert not consistent("Bhatt beats Mehta's bat, Mehta takes a single.", one)
     assert not consistent("Mehta is caught at short fine leg!", wk)
+
+
+async def test_moderation_ai_sees_markup_as_plain_text_but_keeps_attribute_words():
+    """Regression: the local model blocked "<script>alert('x')</script> nice shot" as hate."""
+    from app.services import moderation
+
+    llm = FakeLLM(lambda task, user: '{"block": false, "category": "none"}')
+    moderation._cache.clear()
+    assert await moderation.ai_verdict("<script>alert('x')</script> nice shot", llm) is None
+    assert llm.calls[-1] == ("moderation", "alert('x') nice shot")
+    assert moderation.for_ai('<img title="you utter idiot" src=x>') == "you utter idiot"
+    assert moderation.for_ai("score 5 < 6 and 7 > 3") == "score 5 < 6 and 7 > 3"
+    assert moderation.for_ai("<b></b>") == "<b></b>"  # nothing readable left: judge the raw text
