@@ -78,7 +78,25 @@ function PasswordField({ label, value, onChange, autoComplete, meter = false, id
 function AuthLive() {
   const { balls, teamName } = useLive()
   const last = balls[balls.length - 1]
-  if (!last) return null
+  // Before the first ball arrives, hold the exact same box (hidden) so the art keeps its
+  // height and the form below never jumps (measured CLS 0.22-0.45 on phones without this).
+  if (!last)
+    return (
+      <div className="auth-live" aria-hidden="true" style={{ visibility: 'hidden' }}>
+        <div className="row" style={{ gap: 10 }}>
+          <span style={{ width: 34, height: 34, flex: 'none' }} />
+          <div>
+            <div className="mono small">·</div>
+            <b className="sc">
+              0/0 <small>0.0 ov</small>
+            </b>
+          </div>
+        </div>
+        <div className="chips">
+          <span className="chip">·</span>
+        </div>
+      </div>
+    )
   const over = balls.filter((b) => b.game === last.game && b.innings === last.innings && b.over === last.over)
   return (
     <div className="auth-live" aria-label="Live score">

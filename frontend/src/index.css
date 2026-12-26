@@ -2665,6 +2665,15 @@ details.summary[open] > summary::after {
 .auth-live .small {
   font-size: 11px;
 }
+/* Phones: the over's chips always take their own single row, so the card (and the form under
+   the art) keeps one height whatever the number of balls in the over (no layout shift). */
+@media (max-width: 759px) {
+  .auth-live .chips {
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+}
 .auth-switch {
   justify-self: start;
   margin-bottom: 4px;
