@@ -37,9 +37,15 @@ async def lifespan(app: FastAPI):
     app.state.llm = llm = LLM(
         settings.groq_api_key,
         settings.gemini_api_key,
-        default_chains(settings.azure_openai_deployment),
+        default_chains(
+            settings.azure_openai_deployment,
+            settings.local_llm_model,
+            mistral=bool(settings.mistral_api_key),
+        ),
         settings.azure_openai_endpoint,
         settings.azure_openai_key,
+        settings.local_llm_url if settings.local_llm_model else "",
+        settings.mistral_api_key,
     )
     app.state.commentary = None
     app.state.alerts = None

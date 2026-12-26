@@ -38,9 +38,10 @@ class Reply:
 
 @dataclass
 class Model:
-    provider: str  # "azure" | "groq" | "gemini"
+    provider: str  # "mistral" | "azure" | "local" | "groq" | "gemini"
     name: str
     reserve: int = 0  # keep this many daily requests for other tasks
+    scale: float = 1.0  # time-budget multiplier (a CPU-only local model is slower)
     blocked_until: float = 0.0
     failures: int = 0
     remaining: int | None = None
@@ -81,10 +82,20 @@ class LLM:
         chains: dict[str, list[Model]],
         azure_endpoint: str = "",
         azure_key: str = "",
+        local_url: str = "",
+        mistral_key: str = "",
     ) -> None:
         self.groq_key, self.gemini_key = groq_key, gemini_key
         self.azure_endpoint, self.azure_key = azure_endpoint.rstrip("/"), azure_key
-        keys = {"groq": groq_key, "gemini": gemini_key, "azure": azure_endpoint and azure_key}
+        self.local_url = local_url.rstrip("/")
+        self.mistral_key = mistral_key
+        keys = {
+            "groq": groq_key,
+            "gemini": gemini_key,
+            "azure": azure_endpoint and azure_key,
+            "local": local_url,
+            "mistral": mistral_key,
+        }
         # Only keep models whose provider has a key (tests and keyless dev get none).
         self.chains = {
             task: [m for m in models if m.name and keys.get(m.provider)]
@@ -108,14 +119,16 @@ class LLM:
         *,
         max_tokens: int,
         budget: float,
-        json_mode: bool = False,
+        json_mode: bool | dict = False,  # a dict is a JSON schema (enforced by the local model)
+        cap: float | None = None,
     ) -> Reply:
         """Try each available model in the task's chain until one answers within `budget` seconds
-        (overall deadline across the chain)."""
-        deadline = time.monotonic() + budget
+        (overall deadline across the chain; a model's `scale` stretches it, up to `cap`)."""
+        start = time.monotonic()
         last_err = "no AI model configured"
         for m in self.chains.get(task, []):
-            left = deadline - time.monotonic()
+            allowed = budget * m.scale if cap is None else min(budget * m.scale, max(cap, budget))
+            left = start + allowed - time.monotonic()
             if left <= 0.2:
                 break
             if not m.available():
@@ -145,6 +158,10 @@ class LLM:
         try:
             if m.provider == "azure":
                 return await self._azure(m, system, user, max_tokens, json_mode)
+            if m.provider == "mistral":
+                return await self._mistral(m, system, user, max_tokens, json_mode)
+            if m.provider == "local":
+                return await self._local(m, system, user, max_tokens, json_mode)
             if m.provider == "groq":
                 return await self._groq(m, system, user, max_tokens, json_mode)
             return await self._gemini(m, system, user, max_tokens, json_mode)
@@ -225,6 +242,57 @@ class LLM:
             raise AIUnavailable(f"{m.label} empty reply")
         return Reply(text, m.label, data.get("usage", {}).get("total_tokens", 0))
 
+    async def _mistral(
+        self, m: Model, system: str, user: str, max_tokens: int, json_mode: bool | dict
+    ) -> Reply:
+        """Mistral La Plateforme (OpenAI-compatible chat completions)."""
+        body: dict = {
+            "model": m.name,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "max_tokens": max_tokens,
+            "temperature": 0.7 if not json_mode else 0.2,
+        }
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        r = await self._http.post(
+            "https://api.mistral.ai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.mistral_key}"},
+            json=body,
+        )
+        self._handle_status(m, r)
+        data = r.json()
+        text = (data["choices"][0]["message"].get("content") or "").strip()
+        if not text:
+            raise AIUnavailable(f"{m.label} empty reply")
+        return Reply(text, m.label, data.get("usage", {}).get("total_tokens", 0))
+
+    async def _local(
+        self, m: Model, system: str, user: str, max_tokens: int, json_mode: bool
+    ) -> Reply:
+        """Open-weights model served by llama.cpp on the same host (OpenAI-compatible API).
+        `cache_prompt` keeps each task's fixed system prompt evaluated between calls."""
+        body: dict = {
+            "model": m.name,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "max_tokens": max_tokens,
+            "temperature": 0.7 if not json_mode else 0.2,
+            "cache_prompt": True,
+        }
+        if isinstance(json_mode, dict):
+            body["response_format"] = {"type": "json_schema", "schema": json_mode}
+            body["temperature"] = 0.6
+        elif json_mode:
+            body["response_format"] = {"type": "json_object"}
+        r = await self._http.post(
+            f"{self.local_url}/v1/chat/completions", json=body, timeout=httpx.Timeout(None)
+        )
+        self._handle_status(m, r)
+        data = r.json()
+        text = (data["choices"][0]["message"].get("content") or "").strip()
+        if not text:
+            raise AIUnavailable(f"{m.label} empty reply")
+        return Reply(text, m.label, data.get("usage", {}).get("total_tokens", 0))
+
     async def _gemini(
         self, m: Model, system: str, user: str, max_tokens: int, json_mode: bool
     ) -> Reply:
@@ -252,31 +320,40 @@ class LLM:
         return Reply(text, m.label, data.get("usageMetadata", {}).get("totalTokenCount", 0))
 
 
-def default_chains(azure_deployment: str = "") -> dict[str, list[Model]]:
+def default_chains(
+    azure_deployment: str = "", local_model: str = "", mistral: bool = False
+) -> dict[str, list[Model]]:
     """Per-task chains. Azure OpenAI (when configured) leads every task: it is reachable from
     regions where Groq and Gemini are not offered. Every Groq model has its own 100 requests/day
     on the free tier, so tasks get separate models and keep a reserve where they share one."""
-    az = [Model("azure", azure_deployment)] if azure_deployment else []
+
+    def lead(*mistral_models: str) -> list[Model]:  # fresh objects per task
+        # Mistral's free tier limits each model separately, so tasks lead with different ones.
+        az = [Model("mistral", n) for n in mistral_models] if mistral else []
+        az += [Model("azure", azure_deployment)] if azure_deployment else []
+        # A local CPU model gets longer deadlines; after Azure, before the free APIs.
+        return az + ([Model("local", local_model, scale=8)] if local_model else [])
+
     return {
         "commentary": [
-            *az,
+            *lead("ministral-8b-latest", "mistral-small-latest"),
             Model("groq", "openai/gpt-oss-20b"),
             Model("groq", "qwen/qwen3.8-27b", reserve=10),
             Model("gemini", "gemini-3.5-flash-lite"),
             Model("gemini", "gemini-3.1-flash-lite"),
         ],
         "ask": [
-            *az,
+            *lead("mistral-small-latest", "ministral-8b-latest"),
             Model("groq", "openai/gpt-oss-120b", reserve=10),
             Model("gemini", "gemini-3.5-flash-lite"),
         ],
         "summary": [
-            *az,
+            *lead("mistral-small-latest", "ministral-8b-latest"),
             Model("groq", "openai/gpt-oss-120b"),
             Model("gemini", "gemini-3.1-flash-lite"),
         ],
         "moderation": [
-            *az,
+            *lead("ministral-8b-latest", "mistral-small-latest"),
             Model("groq", "openai/gpt-oss-safeguard-20b"),
             Model("gemini", "gemini-3.1-flash-lite"),
         ],

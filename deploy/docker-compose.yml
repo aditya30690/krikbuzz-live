@@ -54,6 +54,19 @@ services:
     healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 10 }
     restart: unless-stopped
 
+  # Optional local open-weights LLM (enable with COMPOSE_PROFILES=llm): used where hosted AI
+  # APIs are not offered in the server's region. Low CPU priority (shares) and a hard CPU cap,
+  # so the simulator and the API always win the CPU. Model files live in /opt/llm on the host.
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: [llm]
+    command: ["-m", "/models/${LOCAL_LLM_FILE:-qwen2.5-1.5b-instruct-q4_k_m.gguf}", "-t", "2", "-c", "8192", "-np", "2", "--host", "0.0.0.0", "--port", "8080"]
+    volumes: ["/opt/llm:/models:ro"]
+    cpus: 1.5
+    cpu_shares: 128
+    mem_limit: 2g
+    restart: unless-stopped
+
 volumes:
   caddy_data:
   caddy_config:

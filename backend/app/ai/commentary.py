@@ -14,7 +14,9 @@ and sent with source="template" so fans can see it is not AI.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import random
 import re
 from types import SimpleNamespace
@@ -26,8 +28,10 @@ from app.cricket.views import ball_json
 
 log = logging.getLogger("krikbuzz.commentary")
 
-BATCH = 120  # deliveries per LLM call (~5 minutes of play; ~288 calls/day; ~5.9K tokens < 8K TPM)
-LOW_WATER = 40  # refill when fewer than this many future balls have lines
+# deliveries per LLM call (~5 minutes of play; ~288 calls/day; ~5.9K tokens < 8K TPM). A slow
+# local model uses smaller batches (COMMENTARY_BATCH / COMMENTARY_LOW_WATER in the environment).
+BATCH = int(os.environ.get("COMMENTARY_BATCH", "120"))
+LOW_WATER = int(os.environ.get("COMMENTARY_LOW_WATER", "40"))  # refill below this many lines
 MAX_LEN = 160
 
 
@@ -212,8 +216,39 @@ SYSTEM = (
 )
 
 
+# Small local models follow a JSON schema (enforced by the server's grammar) far better than a
+# line format, so they get one key per delivery.
+LOCAL_SYSTEM = (
+    "You are a lively TV cricket commentator. Each input line is one delivery: "
+    "seq|over.ball|bowler X, batter Y|outcome|team score. For EACH delivery write one short, vivid "
+    "sentence (max 16 words) using ONLY the names, outcome and score on that line. The batter "
+    "plays the shot and scores the runs; the bowler bowls dots and takes wickets. Mention the "
+    "team score only on boundaries and wickets. Never add other numbers or names. Reply as JSON "
+    'mapping each seq to its sentence, e.g. {"101": "Sharma beats the bat, a tidy dot ball.", '
+    '"102": "Khan drives it through the covers for FOUR! MON 54/2."}'
+)
+
+
+def batch_schema(seqs) -> dict:
+    keys = [str(s) for s in seqs]
+    prop = {"type": "string", "minLength": 8, "maxLength": MAX_LEN}
+    return {
+        "type": "object",
+        "properties": {k: prop for k in keys},
+        "required": keys,
+        "additionalProperties": False,
+    }
+
+
 def parse_batch(text: str, balls: dict[int, dict]) -> dict[int, str]:
     out = {}
+    if text.lstrip().startswith("{"):  # JSON form from a local model: {"<seq>": "<sentence>"}
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = {}
+        pairs = [f"{k}|{v}" for k, v in data.items()] if isinstance(data, dict) else []
+        text = "\n".join(pairs)
     for raw in text.splitlines():
         seq_s, sep, sentence = raw.strip().strip("`").partition("|")
         if not sep or not seq_s.strip().isdigit():
@@ -259,12 +294,16 @@ class CommentaryService:
             return 0
         future = project(self.sim.match_id, state, last, last + ahead + BATCH)
         todo = {b["seq"]: b for b in future if b["seq"] not in self.cache}
+        chain = getattr(self.llm, "chains", {}).get("commentary", [])
+        local = next((m for m in chain if m.available()), None)
+        local = local is not None and local.provider == "local"
         reply = await self.llm.complete(
             "commentary",
-            SYSTEM,
+            LOCAL_SYSTEM if local else SYSTEM,
             "\n".join(ball_line(b) for b in todo.values()),
-            max_tokens=6000,
+            max_tokens=60 * len(todo) if local else 6000,
             budget=30,
+            json_mode=batch_schema(todo) if local else False,
         )
         lines = parse_batch(reply.text, todo)
         self.stats["batches"] += 1

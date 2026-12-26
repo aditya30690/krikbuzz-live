@@ -354,3 +354,61 @@ async def test_azure_leads_chain_and_content_filter_blocks_moderation():
     assert await moderation.ai_verdict("a rude message here", llm) == "inappropriate content"
     assert await moderation.ai_verdict("lovely shot", llm) is None
     assert not LLM("", "", default_chains("")).enabled("ask")
+
+
+async def test_local_model_gets_scaled_budget_and_per_task_health():
+    calls = []
+
+    async def handler(req):
+        calls.append(req.url.path)
+        await asyncio.sleep(0.3)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    llm = LLM("", "", default_chains("", "qwen"), local_url="http://llm:8080")
+    llm._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    assert llm.chains["ask"][0] is not llm.chains["commentary"][0]
+    reply = await llm.complete("ask", "s", "q", max_tokens=5, budget=0.1)  # 0.1 s x 8
+    assert reply.model == "local:qwen" and calls == ["/v1/chat/completions"]
+    try:
+        await llm.complete("moderation", "s", "q", max_tokens=5, budget=0.1, cap=0.1)
+        raise AssertionError("cap ignored")
+    except AIUnavailable:
+        pass
+    assert llm.chains["commentary"][0].available()
+
+
+def test_parse_batch_accepts_local_json_form():
+    from app.ai.commentary import batch_schema, parse_batch
+
+    balls = {7: {"seq": 7}, 8: {"seq": 8}}
+    s = batch_schema(balls)
+    assert s["required"] == ["7", "8"] and not s["additionalProperties"]
+    import app.ai.commentary as c
+
+    real = c.grounded
+    c.grounded = lambda sentence, b: True
+    try:
+        assert parse_batch('{"7": "Dot ball.", "8": "FOUR!", "99": "x"}', balls) == {
+            7: "Dot ball.",
+            8: "FOUR!",
+        }
+        assert parse_batch("{broken", balls) == {}
+    finally:
+        c.grounded = real
+
+
+async def test_mistral_leads_each_task_with_its_own_model():
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.host, req.headers["authorization"], json.loads(req.content)["model"]))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Great shot."}}]})
+
+    chains = default_chains(mistral=True)
+    assert chains["commentary"][0].name == "ministral-8b-latest"
+    assert chains["ask"][0].name == "mistral-small-latest"
+    llm = LLM("", "", chains, mistral_key="mk")
+    llm._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    reply = await llm.complete("ask", "s", "q", max_tokens=5, budget=2)
+    assert reply.model == "mistral:mistral-small-latest"
+    assert seen == [("api.mistral.ai", "Bearer mk", "mistral-small-latest")]

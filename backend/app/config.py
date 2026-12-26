@@ -73,6 +73,12 @@ class Settings(BaseSettings):
     azure_openai_endpoint: str = ""
     azure_openai_key: str = ""
     azure_openai_deployment: str = ""
+    # Local open-weights model behind an OpenAI-compatible server (llama.cpp), e.g.
+    # http://llm:8080 in docker compose; the model name is only a label.
+    local_llm_url: str = ""
+    local_llm_model: str = ""
+    # Mistral La Plateforme API key (free Experiment tier works); leads every chain when set.
+    mistral_api_key: str = ""
 
     @model_validator(mode="after")
     def _production_guard(self) -> "Settings":
