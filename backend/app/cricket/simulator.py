@@ -38,6 +38,9 @@ LEASE_SECONDS = 5  # 2 x ball interval: survives one slow tick, bounds crash fai
 Listener = Callable[[dict], Awaitable[None]]
 
 
+STANDBY_POLL = 0.25  # seconds between standby lease attempts
+
+
 def _lease_expr():
     return func.now() + text(f"interval '{LEASE_SECONDS} seconds'")
 
@@ -240,7 +243,9 @@ class Simulator:
                 continue
             try:
                 if not self.is_leader and not await self.try_acquire():
-                    await asyncio.sleep(1.0)  # standby: retry; takeover within lease + 1 s
+                    # Standby polls often (a cheap indexed UPDATE) so a clean hand-over on
+                    # deploy stays inside the 3 s delivery budget; a crash: within the lease.
+                    await asyncio.sleep(STANDBY_POLL)
                     next_t = loop.time()
                     continue
                 t0 = loop.time()
