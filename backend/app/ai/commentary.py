@@ -398,6 +398,9 @@ class CommentaryService:
             delay = 2.0
             if not self.sim.is_leader or loop.time() < self._backoff_until:
                 continue
+            if getattr(self.llm, "interactive", 0):  # a fan is waiting on Ask/moderation
+                delay = 0.25
+                continue
             try:
                 calls = self.stats["batches"]
                 await self.plan_once()

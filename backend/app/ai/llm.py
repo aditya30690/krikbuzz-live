@@ -89,6 +89,7 @@ class LLM:
         self.azure_endpoint, self.azure_key = azure_endpoint.rstrip("/"), azure_key
         self.local_url = local_url.rstrip("/")
         self.mistral_key = mistral_key
+        self.interactive = 0  # Ask/moderation calls in flight: background work yields to them
         keys = {
             "groq": groq_key,
             "gemini": gemini_key,
@@ -125,6 +126,21 @@ class LLM:
         """Try each available model in the task's chain until one answers within `budget` seconds
         (overall deadline across the chain; a model's `scale` stretches it, up to `cap`)."""
         start = time.monotonic()
+        if task in ("ask", "moderation"):
+            self.interactive += 1
+            try:
+                return await self._complete(
+                    task, system, user, max_tokens, budget, json_mode, cap, start
+                )
+            finally:
+                self.interactive -= 1
+        return await self._complete(task, system, user, max_tokens, budget, json_mode, cap, start)
+
+    def leads_with(self, task: str, provider: str) -> bool:
+        m = next((m for m in self.chains.get(task, []) if m.available()), None)
+        return m is not None and m.provider == provider
+
+    async def _complete(self, task, system, user, max_tokens, budget, json_mode, cap, start):
         last_err = "no AI model configured"
         for m in self.chains.get(task, []):
             allowed = budget * m.scale if cap is None else min(budget * m.scale, max(cap, budget))

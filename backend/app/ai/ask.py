@@ -101,6 +101,14 @@ SYSTEM = (
 )
 
 
+def focus(f: Facts, question: str, keep: int = 14) -> str:
+    """A slow local model reads ~20 tokens/s: give it the match/innings basics plus the facts
+    sharing the most words with the question (verification still uses every fact)."""
+    q = set(re.findall(r"[a-z]+", question.lower())) - {"the", "a", "of", "in", "is", "who", "what"}
+    scored = sorted(f.items[3:], key=lambda it: -len(q & set(re.findall(r"[a-z]+", it[1].lower()))))
+    return "\n".join(f"{i}: {t}" for i, t in f.items[:3] + scored[:keep])
+
+
 def verify(raw: str, question: str, f: Facts) -> str | None:
     """Return the answer if it is fully supported by the cited facts, else None."""
     try:
@@ -134,11 +142,13 @@ async def answer(question: str, f: Facts, llm: LLM) -> tuple[str, str]:
         return direct, "router"
     if not llm.enabled("ask"):
         return UNVERIFIED, "refusal"
+    slow = getattr(llm, "leads_with", None) and llm.leads_with("ask", "local")
+    facts_text = focus(f, question) if slow else f.text()
     try:
         reply = await llm.complete(
             "ask",
             SYSTEM,
-            f"FACTS:\n{f.text()}\n\nQUESTION: {question}",
+            f"FACTS:\n{facts_text}\n\nQUESTION: {question}",
             max_tokens=700,
             budget=12,
             json_mode=True,
