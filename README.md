@@ -26,7 +26,8 @@ uvicorn app.main:app --reload --port 8000
 # Frontend (second terminal)
 cd frontend
 npm install
-npm run dev                   # http://localhost:5173, proxies /api and /ws to :8000
+npm run dev                   # http://localhost:5173, proxies /api and /ws to :8000 if it answers,
+                              # else to the hosted API (set VITE_DEV_API to choose)
 ```
 
 Load test: `python scripts/loadtest.py --url ws://127.0.0.1:8001/ws [--url ws://127.0.0.1:8002/ws] --clients 60 --seconds 60 --churn 10`
@@ -78,6 +79,7 @@ Full contract and formats: [ARCHITECTURE.md](ARCHITECTURE.md).
 | G2 | AI innings summary | Done: 3 highlights chosen from the scorecard, AI-phrased, each rewrite checked to keep exactly its numbers and players |
 | B1 | Wicket push notifications | Done: Web Push (VAPID + RFC 8291 encryption, no extra dependency), opt-in per device, wicket/boundary/result preferences, sent once by the bowling instance; 9 tests incl. the RFC test vector |
 | B2 | Installable PWA, offline scorecard | Done: manifest + icons, service worker precaches the app shell; offline the last saved scorecard is shown labelled "Saved HH:MM" (never as live) and recovers automatically |
+| — | Scorecard download and match sharing (Stats page) | Done: plain-text scorecard built in the browser from the stored balls; Web Share sheet or copied link |
 | B3 | Voice Ask the Match | Done: browser speech recognition (Chrome, Edge, Safari) with optional spoken answers; hidden with a message where unsupported |
 
 ## Password-reset email (optional)
