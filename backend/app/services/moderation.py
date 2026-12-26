@@ -13,7 +13,7 @@ import json
 import re
 import unicodedata
 
-from app.ai.llm import AIUnavailable
+from app.ai.llm import AIUnavailable, ContentFiltered
 
 _LEET = str.maketrans(
     {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i"}
@@ -108,6 +108,8 @@ async def ai_verdict(text: str, llm) -> str | None:
             "moderation", AI_SYSTEM, text, max_tokens=300, budget=2.5, json_mode=True
         )
         data = json.loads(reply.text[reply.text.find("{") : reply.text.rfind("}") + 1])
+    except ContentFiltered:  # the provider's own safety system refused it: block
+        data = {"block": True, "category": "inappropriate content"}
     except (AIUnavailable, ValueError):
         return None
     reason = None

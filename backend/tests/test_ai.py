@@ -24,7 +24,7 @@ from app.ai.commentary import (
     template,
 )
 from app.ai.facts import load_facts
-from app.ai.llm import LLM, AIUnavailable, Model, Reply
+from app.ai.llm import LLM, AIUnavailable, Model, Reply, default_chains
 from app.ai.summary import summarise
 from app.routes.ai import ensure_summaries
 
@@ -330,3 +330,27 @@ async def test_ai_moderation_blocks_with_422_and_fails_open(app, client):
         assert r.status_code == 201  # AI down: local filter already passed, so allow
     finally:
         app.state.llm = old
+
+
+async def test_azure_leads_chain_and_content_filter_blocks_moderation():
+    from app.services import moderation
+
+    seen = []
+
+    def handler(req):
+        seen.append((req.url.host, req.headers.get("api-key")))
+        if "rude" in req.content.decode():
+            return httpx.Response(400, json={"error": {"code": "content_filter"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"block": false}'}}]})
+
+    chains = default_chains("nano")
+    assert [m.provider for m in chains["ask"]][0] == "azure"
+    llm = LLM("", "", chains, "https://kb.openai.azure.com/", "az-key")
+    llm._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    assert all(m.provider == "azure" for ms in llm.chains.values() for m in ms)
+    reply = await llm.complete("commentary", "s", "hello", max_tokens=5, budget=2)
+    assert reply.model == "azure:nano" and seen[0] == ("kb.openai.azure.com", "az-key")
+    moderation._cache.clear()
+    assert await moderation.ai_verdict("a rude message here", llm) == "inappropriate content"
+    assert await moderation.ai_verdict("lovely shot", llm) is None
+    assert not LLM("", "", default_chains("")).enabled("ask")

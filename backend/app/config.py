@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     webauthn_rp_name: str = "Krikbuzz Live"
     webauthn_origins: str = "http://localhost:5173"
     gemini_api_key: str = ""
+    # Azure OpenAI (optional; leads every AI chain when set). Endpoint like
+    # https://<resource>.openai.azure.com, deployment = the model deployment's name.
+    azure_openai_endpoint: str = ""
+    azure_openai_key: str = ""
+    azure_openai_deployment: str = ""
 
     @model_validator(mode="after")
     def _production_guard(self) -> "Settings":

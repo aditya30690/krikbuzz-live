@@ -34,7 +34,13 @@ async def lifespan(app: FastAPI):
     app.state.simulators = {}
     app.state.hub = None
     app.state.limiter = RateLimiter()
-    app.state.llm = llm = LLM(settings.groq_api_key, settings.gemini_api_key, default_chains())
+    app.state.llm = llm = LLM(
+        settings.groq_api_key,
+        settings.gemini_api_key,
+        default_chains(settings.azure_openai_deployment),
+        settings.azure_openai_endpoint,
+        settings.azure_openai_key,
+    )
     app.state.commentary = None
     app.state.alerts = None
     engine = None

@@ -25,6 +25,10 @@ class AIUnavailable(Exception):
     pass
 
 
+class ContentFiltered(AIUnavailable):
+    """The provider's own content-safety system refused the input (Azure OpenAI)."""
+
+
 @dataclass
 class Reply:
     text: str
@@ -34,7 +38,7 @@ class Reply:
 
 @dataclass
 class Model:
-    provider: str  # "groq" | "gemini"
+    provider: str  # "azure" | "groq" | "gemini"
     name: str
     reserve: int = 0  # keep this many daily requests for other tasks
     blocked_until: float = 0.0
@@ -70,15 +74,20 @@ def _parse_duration(v: str | None) -> float | None:
 
 
 class LLM:
-    def __init__(self, groq_key: str, gemini_key: str, chains: dict[str, list[Model]]) -> None:
+    def __init__(
+        self,
+        groq_key: str,
+        gemini_key: str,
+        chains: dict[str, list[Model]],
+        azure_endpoint: str = "",
+        azure_key: str = "",
+    ) -> None:
         self.groq_key, self.gemini_key = groq_key, gemini_key
+        self.azure_endpoint, self.azure_key = azure_endpoint.rstrip("/"), azure_key
+        keys = {"groq": groq_key, "gemini": gemini_key, "azure": azure_endpoint and azure_key}
         # Only keep models whose provider has a key (tests and keyless dev get none).
         self.chains = {
-            task: [
-                m
-                for m in models
-                if (m.provider == "groq" and groq_key) or (m.provider == "gemini" and gemini_key)
-            ]
+            task: [m for m in models if m.name and keys.get(m.provider)]
             for task, models in chains.items()
         }
         self._http = httpx.AsyncClient(
@@ -117,6 +126,8 @@ class LLM:
                 )
                 m.failures = 0
                 return reply
+            except ContentFiltered:
+                raise
             except TimeoutError:
                 last_err = f"{m.label} timed out"
                 m.failures += 1
@@ -132,6 +143,8 @@ class LLM:
     ) -> Reply:
         m.calls += 1
         try:
+            if m.provider == "azure":
+                return await self._azure(m, system, user, max_tokens, json_mode)
             if m.provider == "groq":
                 return await self._groq(m, system, user, max_tokens, json_mode)
             return await self._gemini(m, system, user, max_tokens, json_mode)
@@ -183,6 +196,35 @@ class LLM:
             raise AIUnavailable(f"{m.label} empty reply")
         return Reply(text, m.label, data.get("usage", {}).get("total_tokens", 0))
 
+    async def _azure(
+        self, m: Model, system: str, user: str, max_tokens: int, json_mode: bool
+    ) -> Reply:
+        """Azure OpenAI (OpenAI-compatible v1 API); `m.name` is the deployment name."""
+        body: dict = {
+            "model": m.name,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "max_tokens": max_tokens,
+            "temperature": 0.7 if not json_mode else 0.2,
+        }
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        r = await self._http.post(
+            f"{self.azure_endpoint}/openai/v1/chat/completions",
+            headers={"api-key": self.azure_key},
+            json=body,
+        )
+        if r.status_code == 400 and "content_filter" in r.text:
+            raise ContentFiltered(f"{m.label} content filter")
+        self._handle_status(m, r)
+        data = r.json()
+        choice = data["choices"][0]
+        if choice.get("finish_reason") == "content_filter":
+            raise ContentFiltered(f"{m.label} content filter")
+        text = (choice["message"].get("content") or "").strip()
+        if not text:
+            raise AIUnavailable(f"{m.label} empty reply")
+        return Reply(text, m.label, data.get("usage", {}).get("total_tokens", 0))
+
     async def _gemini(
         self, m: Model, system: str, user: str, max_tokens: int, json_mode: bool
     ) -> Reply:
@@ -210,25 +252,31 @@ class LLM:
         return Reply(text, m.label, data.get("usageMetadata", {}).get("totalTokenCount", 0))
 
 
-def default_chains() -> dict[str, list[Model]]:
-    """Per-task chains. Every Groq model has its own 100 requests/day on the free tier, so
-    tasks get separate models and keep a reserve where they share one."""
+def default_chains(azure_deployment: str = "") -> dict[str, list[Model]]:
+    """Per-task chains. Azure OpenAI (when configured) leads every task: it is reachable from
+    regions where Groq and Gemini are not offered. Every Groq model has its own 100 requests/day
+    on the free tier, so tasks get separate models and keep a reserve where they share one."""
+    az = [Model("azure", azure_deployment)] if azure_deployment else []
     return {
         "commentary": [
+            *az,
             Model("groq", "openai/gpt-oss-20b"),
             Model("groq", "qwen/qwen3.8-27b", reserve=10),
             Model("gemini", "gemini-3.5-flash-lite"),
             Model("gemini", "gemini-3.1-flash-lite"),
         ],
         "ask": [
+            *az,
             Model("groq", "openai/gpt-oss-120b", reserve=10),
             Model("gemini", "gemini-3.5-flash-lite"),
         ],
         "summary": [
+            *az,
             Model("groq", "openai/gpt-oss-120b"),
             Model("gemini", "gemini-3.1-flash-lite"),
         ],
         "moderation": [
+            *az,
             Model("groq", "openai/gpt-oss-safeguard-20b"),
             Model("gemini", "gemini-3.1-flash-lite"),
         ],
