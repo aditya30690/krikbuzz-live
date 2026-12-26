@@ -44,6 +44,22 @@ def route(q: str, f: Facts) -> str | None:
     team = TEAMS[cur.team]["name"]
     if _has(q, "won", "win", "result", "winner") and _has(q, "previous", "last game", "last match"):
         return f"The previous game ended: {f.previous_result}." if f.previous_result else None
+    # Milestones across both innings of this game ("did anyone score a century" once got the
+    # team score from the rule below).
+    for words, need, label in (
+        (("century", "centuries", "hundred", "100"), 100, "a century"),
+        (("fifty", "fifties", "half century", "half-century", "50"), 50, "a fifty"),
+    ):
+        if _has(q, *words):
+            bats = [(b, TEAMS[i.team]["name"]) for i in inns.values() for b in i.bat.values()]
+            hit = [f"{b.name} ({t}) {b.runs} off {b.balls}" for b, t in bats if b.runs >= need]
+            if hit:
+                return f"Yes: {', '.join(hit)} in this game."
+            hi, t = max(bats, key=lambda bt: (bt[0].runs, -bt[0].balls))
+            return (
+                f"No one has scored {label} in this game yet; the highest score is "
+                f"{hi.name}'s {hi.runs} off {hi.balls}."
+            )
     if _has(q, "score", "scorecard") and not _has(q, "top", "highest", "most", "who"):
         return f"{team} are {cur.runs}/{cur.wkts} after {overs_str(cur.legal)} overs."
     if _has(q, "required rate", "required run rate", "rrr", "need", "needs", "target", "chase"):
@@ -54,6 +70,11 @@ def route(q: str, f: Facts) -> str | None:
                 f"{TEAMS[st.batting_team]['name']} need {need} runs from {left} balls "
                 f"to reach the target of "
                 f"{st.target} (required rate {rr})."
+            )
+        if not st.finished and st.innings == 1:  # no target yet: say so, don't ask the model
+            return (
+                f"There is no target yet: {team} are batting first "
+                f"({cur.runs}/{cur.wkts} after {overs_str(cur.legal)} overs)."
             )
         return None
     if _has(q, "run rate", "runrate", "crr"):

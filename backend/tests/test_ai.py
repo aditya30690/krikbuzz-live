@@ -527,3 +527,20 @@ async def test_router_answers_bowling_and_wicket_questions_from_the_live_innings
     top = max(cur.bat.values(), key=lambda b: (b.runs, -b.balls))
     assert ask_mod.route("Who has the most runs?", f).startswith(top.name)  # batting unchanged
     assert "best figures" in ask_mod.route("Who has taken the most wickets?", f)
+
+
+async def test_router_milestones_and_first_innings_required_rate(app):
+    """Regressions: 'did anyone score a century' got the team score; 'required run rate' in the
+    first innings went to the model and timed out."""
+    sim = sim_for(app)
+    for _ in range(8):
+        await sim.bowl()
+    async with app.state.sessionmaker() as db:
+        f = await load_facts(db, "demo")
+    assert f.state.innings == 1
+    hi = max(f.innings[1].bat.values(), key=lambda b: (b.runs, -b.balls))
+    c = ask_mod.route("Did anyone score a century in this match?", f)
+    assert c.startswith("No one has scored a century") and f"{hi.runs} off {hi.balls}" in c
+    assert ask_mod.route("Has anyone hit a fifty?", f).startswith(("No one", "Yes"))
+    assert ask_mod.route("What is the required run rate?", f).startswith("There is no target yet")
+    assert "/" in ask_mod.route("What's the score?", f)  # score rule unchanged
