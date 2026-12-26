@@ -142,7 +142,12 @@ _W = {
     "six": re.compile(r"\b(six|sixes|maximum)\b"),
     "wicket": re.compile(r"\b(out(?! of)|wicket|bowled|caught|lbw|stumped|dismiss\w*|departs)\b"),
     "runs": re.compile(r"\b(single|singles|two|three|couple|double|\d+ runs?|scores?|adds?)\b"),
-    "dot": re.compile(r"\b(dot|no run|nothing|beaten|defends?|blocks?|misses|leaves?)\b"),
+    "dot": re.compile(
+        r"\b(dot|no run|nothing|beaten|defends?|blocks?|misses|leaves?)\b"
+        r"|\bbeats? (?:the |\w+'?s? )?bat\b"
+    ),
+    # The data has no fielder or fielding position: "caught at slip" / "taken by X" is invented.
+    "fielder": re.compile(r"\b(caught|taken|held) (at|by|in|on)\b"),
     "wide": re.compile(r"\bwides?\b"),
     "noball": re.compile(r"\bno[- ]ball|free hit\b"),
     "bye": re.compile(r"\b(leg[- ])?byes?\b"),
@@ -155,10 +160,12 @@ def consistent(line: str, b: dict) -> bool:
     low = line.lower()
     has = {k: bool(r.search(low)) for k, r in _W.items()}
     ex, wk, ev = b.get("extras"), b.get("wicket"), b.get("event")
-    if bool(wk) != has["wicket"]:
+    if bool(wk) != has["wicket"] or has["fielder"]:
         return False
     if ex:
         kind = {"wide": "wide", "noball": "noball"}.get(ex["type"], "bye")
+        if any(has[o] for o in ("wide", "noball", "bye") if o != kind):  # wrong kind of extra
+            return False
         # A wicket off an extra (run out off a no-ball, stumped off a wide) may name just it.
         return (has[kind] or bool(wk)) and not (has["six"] and ev != "SIX")
     if has["wide"] or has["noball"] or has["bye"]:

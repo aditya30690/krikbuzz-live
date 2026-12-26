@@ -428,3 +428,7 @@ def test_consistent_rejects_wrong_outcomes():
     assert consistent("Bhatt knocks the stumps over, Mehta is bowled!", wk)
     assert not consistent("Mehta defends, no run.", wk)
     assert consistent("A wide from Bhatt.", _ball(extras={"type": "wide", "runs": 1}))
+    assert not consistent("Bhatt's wide gives a bye.", _ball(extras={"type": "legbye", "runs": 1}))
+    one = _ball(runs=1, runsBat=1, boundary=False, event="")
+    assert not consistent("Bhatt beats Mehta's bat, Mehta takes a single.", one)
+    assert not consistent("Mehta is caught at short fine leg!", wk)
