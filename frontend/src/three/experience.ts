@@ -3,6 +3,7 @@
 // assets only. Quality scales down on small/low-power devices; reduced motion snaps.
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { whenQuiet } from '../lib/quiet'
 import { ballMaps, boardsMap, glowSprite, groundMap, lampPanel, pitchMap, rng } from './textures'
 
 export type Quality = 'high' | 'low'
@@ -15,8 +16,9 @@ const clamp01 = (x: number) => Math.min(1, Math.max(0, x))
 const seg = (p: number, a: number, b: number) => clamp01((p - a) / (b - a))
 const ease = (t: number) => t * t * (3 - 2 * t)
 const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
-// Hand the main thread back between heavy build steps so scrolling never freezes.
-const breathe = () => new Promise<void>((r) => setTimeout(r, 0))
+// Hand the main thread back between heavy build steps, and run each step only while the visitor
+// is not scrolling or touching: a step can take several hundred ms on a mid-range device.
+const breathe = () => whenQuiet(350)
 
 export async function createExperience(
   host: HTMLElement,
@@ -32,6 +34,7 @@ export async function createExperience(
   canvas.setAttribute('aria-hidden', 'true')
   host.appendChild(canvas)
 
+  await breathe()
   const high = quality === 'high'
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: high, alpha: true, powerPreference: 'high-performance' })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, high ? 1.75 : 1.25))
@@ -43,6 +46,7 @@ export async function createExperience(
   renderer.shadowMap.autoUpdate = false
   let stadiumShadows = true
 
+  await breathe()
   const pmrem = new THREE.PMREMGenerator(renderer)
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
 
@@ -616,6 +620,7 @@ export async function createExperience(
   }
   // Parallel shader compile (where supported) instead of a blocking compile on frame one.
   await renderer.compileAsync(ballScene, ballCam).catch(() => undefined)
+  await breathe()
   frame()
   // Compile the stadium's shaders off the critical path, so the scene swap never hitches.
   // compileAsync skips invisible objects: show the delivery parts while compiling.
@@ -646,7 +651,7 @@ export async function createExperience(
     renderer.render(ballScene, ballCam)
   }
   const idle = (fn: () => void) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 2500 }) : setTimeout(fn, 1200))
-  warm.then(() => idle(warmUp))
+  warm.then(() => whenQuiet(600)).then(() => idle(warmUp))
   void warm
   const setPaused = (v: boolean) => {
     if (v === paused) return

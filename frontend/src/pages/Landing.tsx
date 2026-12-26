@@ -4,6 +4,7 @@ import { useAuth } from '../lib/auth'
 import { ballChip, nextOpenOver } from '../lib/cricket'
 import { useLive } from '../lib/live'
 import { Link } from '../lib/router'
+import { whenQuiet } from '../lib/quiet'
 import { useReducedMotion } from '../lib/theme'
 import type { Experience } from '../three/experience'
 
@@ -68,8 +69,10 @@ export default function Landing() {
       build()
     }
     const idle = () => (typeof requestIdleCallback === 'function' ? requestIdleCallback(begin, { timeout: 2000 }) : begin())
+    // Parsing three.js and building the scene wait for a pause in scrolling (see lib/quiet).
     const build = () =>
-      import('../three/experience')
+      whenQuiet()
+      .then(() => import('../three/experience'))
       .then(async (m) => {
         if (disposed) return
         if (!m.webglAvailable() || !glHost.current) return setGl('none')
