@@ -91,6 +91,23 @@ body {
   -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
   mask-image: linear-gradient(180deg, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
 }
+/* Outfield at the foot of every page: a soft emerald glow and the faint arc of the 30-yard
+   circle, so long pages end on the ground rather than in flat black. Static: no blur or mask. */
+.page::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: min(520px, 70vh);
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(64% 92% at 50% 100%, transparent 62%, color-mix(in srgb, var(--green) 30%, transparent) 62.4%, transparent 63%),
+    radial-gradient(80% 100% at 50% 100%, color-mix(in srgb, var(--green) 14%, transparent), transparent 72%);
+  opacity: var(--field, 0.45);
+}
+[data-theme='dark'] .page::after {
+  --field: 0.7;
+}
 [data-theme='dark'] .page::before {
   --atmo: 0.28;
 }
@@ -1970,12 +1987,12 @@ table.card-table {
 }
 .shutter.top {
   top: 0;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06), 0 24px 60px -30px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.06), 0 14px 28px -18px rgba(0, 0, 0, 0.35);
   align-items: flex-end;
 }
 .shutter.bottom {
   bottom: 0;
-  box-shadow: 0 -1px 0 rgba(0, 0, 0, 0.06), 0 -24px 60px -30px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 -1px 0 rgba(0, 0, 0, 0.06), 0 -14px 28px -18px rgba(0, 0, 0, 0.35);
   align-items: flex-start;
   justify-content: flex-end;
   text-align: right;
@@ -2026,7 +2043,7 @@ table.card-table {
 }
 .aerial-copy h2 {
   font-size: clamp(40px, 7.4vw, 128px);
-  text-shadow: 0 6px 40px rgba(0, 0, 0, 0.45);
+  text-shadow: 0 3px 16px rgba(0, 0, 0, 0.5); /* the ::before scrim does most of the contrast work */
 }
 .aerial-copy .l2 {
   color: rgba(255, 255, 255, 0.55);
@@ -2047,7 +2064,7 @@ table.card-table {
   align-items: stretch;
   color: #fff;
   font: 600 13px/1.35 var(--mono);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.4);
   border-radius: 10px;
   will-change: opacity, transform;
   pointer-events: none;
@@ -2089,7 +2106,7 @@ table.card-table {
     radial-gradient(35% 28% at 50% 75%, #e8e6f2 0%, rgba(232, 230, 242, 0) 70%),
     radial-gradient(50% 40% at 20% 80%, #ffffff 0%, rgba(255, 255, 255, 0) 72%),
     radial-gradient(42% 36% at 85% 20%, #efeef7 0%, rgba(239, 238, 247, 0) 72%);
-  filter: blur(6px);
+  /* no blur filter: the gradients already fade to clear, and a blurred 140% layer re-rasters on reveal */
 }
 .finale {
   z-index: 8;

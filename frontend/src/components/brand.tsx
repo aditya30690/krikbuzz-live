@@ -38,7 +38,7 @@ export function Crest({ team, size = 40, title }: { team: string; size?: number;
   )
 }
 
-type IconName = 'live' | 'stats' | 'predict' | 'fans' | 'ask' | 'user' | 'eye' | 'eyeOff' | 'key' | 'spark' | 'bell' | 'shield' | 'logout' | 'trophy' | 'mail' | 'check' | 'trash' | 'camera' | 'sun' | 'moon' | 'system' | 'mic' | 'volume' | 'download' | 'wifiOff'
+type IconName = 'live' | 'stats' | 'predict' | 'fans' | 'ask' | 'user' | 'eye' | 'eyeOff' | 'key' | 'spark' | 'bell' | 'shield' | 'logout' | 'trophy' | 'mail' | 'check' | 'trash' | 'camera' | 'sun' | 'moon' | 'system' | 'mic' | 'volume' | 'download' | 'share' | 'wifiOff'
 const PATHS: Record<IconName, string> = {
   live: 'M12 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7',
   stats: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
@@ -64,6 +64,7 @@ const PATHS: Record<IconName, string> = {
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM19 11a7 7 0 0 1-14 0M12 18v3M8 21h8',
   volume: 'M11 5 6 9H2v6h4l5 4ZM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14',
   download: 'M12 3v12M7 10l5 5 5-5M5 21h14',
+  share: 'M18 5m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M6 12m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M18 19m-3 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0M8.6 13.5l6.8 4M15.4 6.5l-6.8 4',
   wifiOff: 'M2 2l20 20M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.7M19 12.9a10 10 0 0 0-2.3-1.6M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 10.7 5M12 20h.01',
 }
 

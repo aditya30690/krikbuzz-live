@@ -20,6 +20,66 @@ function Box({ title, aside, accent, children }: { title: string; aside?: React.
   )
 }
 
+type Game = NonNullable<ReturnType<typeof useCurrentGame>>
+
+/** Plain-text scorecard of the current game, built only from the recorded deliveries. */
+function scorecardText(g: Game, name: (s: string) => string, other: (s: string) => string): string {
+  const pad = (v: string | number, n: number) => String(v).padStart(n)
+  const out = [`Krikbuzz Live · game ${g.last.game} scorecard`, `Saved ${new Date().toLocaleString()} (not live)`, '']
+  for (const i of [g.first, g.second]) {
+    if (!i) continue
+    out.push(`Innings ${i.no} · ${name(i.team)} ${i.runs}/${i.wkts} (${oversStr(i.legal)} ov)${i.complete ? '' : ' · in progress'}`)
+    out.push(`  ${'Batter'.padEnd(24)}${pad('R', 5)}${pad('B', 5)}${pad('4s', 5)}${pad('6s', 5)}  How out`)
+    for (const b of i.bat) out.push(`  ${b.name.padEnd(24)}${pad(b.runs, 5)}${pad(b.balls, 5)}${pad(b.fours, 5)}${pad(b.sixes, 5)}  ${b.out ?? 'not out'}`)
+    const x = i.extras
+    out.push(`  Extras ${x.total} (wd ${x.wide}, nb ${x.noball}, b ${x.bye}, lb ${x.legbye})`)
+    if (i.fow.length) out.push(`  Fall of wickets: ${i.fow.map((f) => `${f.wkts}-${f.runs} (${f.name}, ${f.overs})`).join(', ')}`)
+    out.push(`  ${`Bowler (${name(other(i.team))})`.padEnd(24)}${pad('O', 6)}${pad('R', 5)}${pad('W', 5)}${pad('Dots', 6)}`)
+    for (const b of i.bowl) out.push(`  ${b.name.padEnd(24)}${pad(oversStr(b.legal), 6)}${pad(b.runs, 5)}${pad(b.wkts, 5)}${pad(b.dots, 6)}`)
+    out.push('')
+  }
+  out.push(`${location.origin}/arena`)
+  return out.join('\n')
+}
+
+function MatchExport({ g }: { g: Game }) {
+  const { teamName, otherTeam } = useLive()
+  const [note, setNote] = useState('')
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([scorecardText(g, teamName, otherTeam)], { type: 'text/plain;charset=utf-8' }))
+    const a = Object.assign(document.createElement('a'), { href: url, download: `krikbuzz-game-${g.last.game}-scorecard.txt` })
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  const share = async () => {
+    const i = g.cur
+    const text = `${teamName(i.team)} ${i.runs}/${i.wkts} (${oversStr(i.legal)} ov), live on Krikbuzz Live`
+    const url = `${location.origin}/arena`
+    try {
+      if (navigator.share) await navigator.share({ title: 'Krikbuzz Live', text, url })
+      else {
+        await navigator.clipboard.writeText(`${text} ${url}`)
+        setNote('Link copied')
+      }
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') setNote('Could not share from this browser')
+    }
+  }
+  return (
+    <div className="hero-meta" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <button type="button" className="pill sm" onClick={download}>
+        <Icon name="download" size={14} /> Download scorecard
+      </button>
+      <button type="button" className="pill sm" onClick={share}>
+        <Icon name="share" size={14} /> Share match
+      </button>
+      <span className="muted small" role="status" aria-live="polite">
+        {note}
+      </span>
+    </div>
+  )
+}
+
 function Stats() {
   const g = useCurrentGame()
   const { otherTeam, loading } = useLive()
@@ -81,6 +141,7 @@ function Stats() {
         <div className="stack">
           <Box title="Scorecard" aside={<span className="mono muted">{inn.team} batting</span>}>
             <Scorecard inn={inn} bowlingTeam={otherTeam(inn.team)} />
+            <MatchExport g={g} />
           </Box>
           <Box title="Innings summaries" aside={<span className="mono muted">3 highlights each</span>}>
             <Summaries />
