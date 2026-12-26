@@ -94,10 +94,15 @@ Without SMTP settings the reset form says email is not configured (no fake succe
 - Local check of the production build: `npm run build && npx vite preview` (proxies `/api` and `/ws` like dev).
 
 ## Test logins
-Published with the live site (Phase 10). Admins come only from server config (`ADMIN_EMAIL`/`ADMIN_PASSWORD`); signup always creates fans.
+Sign up on the live site to get a fan account (email + password, or add a passkey afterwards). The admin account (needed only for `POST /simulate` and `/admin`) is created from server config (`ADMIN_EMAIL`/`ADMIN_PASSWORD`) and its credentials are shared with evaluators through the submission form, never in this repository. Signup always creates fans.
 
 ## Live site
-Provided in Phase 10.
+**https://krikbuzz-9357.eastasia.cloudapp.azure.com** (runs 24/7, independent of any laptop).
+
+- Hosting: one Azure VM (Standard_B2als_v2, 2 vCPU / 4 GB, Ubuntu 24.04, East Asia) running `deploy/docker-compose.yml`: Caddy (automatic HTTPS, round-robin across 2 API instances), 2 FastAPI instances (G1), Postgres 18 and Redis 7 on the same host. Every container restarts automatically (`restart: unless-stopped`); nightly database backups (7 days).
+- Set up with `deploy/setup.sh` (secrets generated on the server, `.env` mode 600) and `deploy/migrate-neon.sh` (one-time copy of the development data).
+- AI on the live site uses Azure OpenAI first: Groq and Gemini do not serve the server's region, and the app never routes around a provider's regional restrictions. Groq/Gemini remain in each chain for local development; labelled templates are the last fallback.
+- Verified on the live site (26 Dec 2026): 34,559 deliveries in 24 h with median gap 2.500 s, max 2.53 s, none over 3 s; WebSocket load test through the public `wss://` URL with 60 clients and 12 reconnects, every ball once and in order, p99 latency 28 ms; browser auth test 16/16 on desktop and 16/16 on mobile (signup, sessions, roles, passkeys).
 
 ## AI usage
 See [AI_USAGE.md](AI_USAGE.md).
