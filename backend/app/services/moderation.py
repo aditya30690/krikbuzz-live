@@ -55,6 +55,19 @@ _WORDS = {
 }
 # Matched even inside squashed text such as "m.a.d.a.r.c.h.o.d" or "fuuuuck".
 _SQUASHED = ("motherfuck", "madarchod", "bhenchod", "behenchod", "bhosdike", "chutiya", "fuck")
+# Insults aimed at a person: "you (are) (a/such a/total ...) idiot", "he is an idiot". Words
+# about play ("that shot was stupid", "useless bowling") stay allowed as banter.
+_PERSON_INSULTS = (
+    "idiot|moron|imbecile|loser|fool|clown|scum|jerk|pig|donkey|ugly|stupid|dumb|worthless"
+    "|kutta|kutte|kamine|kamina|gadha|gadhe|ullu|pagal|bewakoof|bewakuf|nalayak"
+)
+_FILLER = r"(?:\s+(?:a|an|such|so|total|complete|big|absolute|real|bloody|freaking|stupid|dumb))*"
+_INSULT_YOU = re.compile(
+    rf"\b(?:you|u|ya|youre|ur|tu|tum|tera|teri)\b(?:\s+(?:are|r|re|is|hai|ho))?{_FILLER}"
+    rf"\s+(?:{_PERSON_INSULTS})(?:s|es)?\b"
+)
+_INSULT_NOUNS = "idiot|moron|imbecile|loser|fool|clown|scum|jerk|pig|donkey|gadha|ullu|kutta"
+_INSULT_THEM = re.compile(rf"\b(?:is|are|was|were)\s+(?:a|an){_FILLER}\s+(?:{_INSULT_NOUNS})s?\b")
 # Threat phrases (checked on the normalised sentence).
 _THREATS = re.compile(r"\b(i will|i'll|gonna|going to) (kill|hurt|stab|shoot|find) (you|u)\b")
 
@@ -77,8 +90,11 @@ def local_verdict(text: str) -> str | None:
     squashed = _dedupe_runs(re.sub(r"[^a-z]", "", norm))
     if any(term in squashed for term in _SQUASHED):
         return "abusive language"
-    if _THREATS.search(re.sub(r"\s+", " ", norm)):
+    sentence = re.sub(r"\s+", " ", re.sub(r"['\u2019]", "", norm))
+    if _THREATS.search(sentence):
         return "threatening language"
+    if _INSULT_YOU.search(sentence) or _INSULT_THEM.search(sentence):
+        return "personal insult"
     return None
 
 

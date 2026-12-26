@@ -123,3 +123,25 @@ async def test_local_rate_limiter_window():
     assert wait is not None and 0 < wait <= 0.3
     await asyncio.sleep(0.35)
     assert await rl.hit("k", 2, 0.3) is None
+
+
+def test_layer1_blocks_personal_insults_but_allows_banter():
+    from app.services.moderation import local_verdict
+
+    for text in [
+        "you are an idiot and a moron",
+        "u r such a loser",
+        "you're stupid",
+        "ur a total clown",
+        "tu pagal hai",
+        "the umpire is an absolute idiot",
+    ]:
+        assert local_verdict(text) == "personal insult", text
+    for text in [
+        "that shot was stupid",
+        "useless bowling today",
+        "kill the bowling",
+        "you are a legend",
+        "dumb luck that edge",
+    ]:
+        assert local_verdict(text) is None, text
