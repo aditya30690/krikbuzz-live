@@ -127,8 +127,8 @@
 
 6. Real-device push delivery and voice recognition still to be tried on a phone after deployment (needs HTTPS).
 
-7. AI in production depends on the Mistral free plan being active on the account (key installed; API returned 402 "no subscription" until the Experiment plan is chosen). Until then every commentary line, summary and AI Ask answer is a labelled template/router answer, and moderation runs on the deterministic layer only.
+7. AI in production runs on a 1.5B open-weights model on the VM (no paid API is reachable from the region at ₹0). It is slow and small: Ask answers outside the router take 30 to 45 s, and only about 25 to 45% of commentary lines pass the outcome checks (the rest are labelled templates). Summaries and moderation verified working with it on 26 Dec.
 8. Password-reset email still needs SMTP settings on the server (the API says so honestly; 503).
 
 ## Next step
-Activate the Mistral Experiment plan, verify AI in production, optional SMTP, real-device checks (push, offline PWA, voice), then submission (awaiting approval).
+Optional SMTP, real-device checks (push, offline PWA, voice), then submission (awaiting approval).
