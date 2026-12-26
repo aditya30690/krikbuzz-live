@@ -22,6 +22,7 @@ function message(status: number, body: unknown): string {
   if (typeof d === 'string') return d
   if (Array.isArray(d) && d[0]?.msg) return String(d[0].msg).replace(/^Value error, /, '')
   if (status === 0) return 'Network error: check your connection.'
+  if (status === 502 || status === 503 || status === 504) return 'The live server is unreachable right now; retrying automatically.'
   if (status >= 500) return 'The server is having a moment. Please try again.'
   return `Request failed (${status})`
 }

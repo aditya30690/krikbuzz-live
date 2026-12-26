@@ -126,7 +126,7 @@ export function Insights() {
             <span className="mono muted small">Batting · this game</span>
             {bat.length ? (
               bat.map((p) => (
-                <div className="perf-row" key={`b${p.id}`}>
+                <div className="perf-row" key={`b${p.team}-${p.id}`}>
                   <Crest team={p.team} size={22} />
                   <span className="nm">{p.name}</span>
                   <b>
@@ -144,7 +144,7 @@ export function Insights() {
             <span className="mono muted small">Bowling · this game</span>
             {bowl.length ? (
               bowl.map((p) => (
-                <div className="perf-row" key={`w${p.id}`}>
+                <div className="perf-row" key={`w${p.team}-${p.id}`}>
                   <Crest team={p.team} size={22} />
                   <span className="nm">{p.name}</span>
                   <b>

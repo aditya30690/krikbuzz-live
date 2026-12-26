@@ -6,7 +6,33 @@ import { defineConfig, type Plugin } from 'vite'
 
 // In development the Vite server proxies /api and /ws to FastAPI, so the app
 // always talks to its own origin, exactly like production behind Caddy.
-const api = process.env.VITE_DEV_API ?? 'http://127.0.0.1:8000'
+// Target: VITE_DEV_API if set; else the local backend if it answers /api/health;
+// else the hosted API, so `npm run dev` alone never shows a page of 502s.
+const LOCAL = 'http://127.0.0.1:8000'
+const HOSTED = 'https://krikbuzz-9357.eastasia.cloudapp.azure.com'
+
+async function devApi(): Promise<string> {
+  if (process.env.VITE_DEV_API) return process.env.VITE_DEV_API
+  try {
+    const r = await fetch(`${LOCAL}/api/health`, { signal: AbortSignal.timeout(1500) })
+    if (r.ok) return LOCAL
+  } catch {
+    /* not running */
+  }
+  console.warn(`\n  No local API at ${LOCAL}: proxying /api and /ws to the hosted API ${HOSTED}\n  (real data; set VITE_DEV_API to override)\n`)
+  return HOSTED
+}
+
+/** If the API dies mid-session, answer with a JSON detail the UI shows, not a bare 502. */
+function explainErrors(target: string) {
+  return (proxy: { on(ev: 'error', fn: (err: Error, req: unknown, res: unknown) => void): void }) =>
+    proxy.on('error', (_err, _req, res) => {
+      const r = res as { headersSent?: boolean; writeHead?: (s: number, h: object) => void; end?: (b: string) => void }
+      if (!r.writeHead || r.headersSent) return // a WebSocket socket: the client reconnects by itself
+      r.writeHead(502, { 'Content-Type': 'application/json' })
+      r.end?.(JSON.stringify({ detail: `Dev proxy cannot reach the API at ${target}. Start the backend, then retry.` }))
+    })
+}
 
 /** Emits sw.js with the list of files to precache (the app shell). The three.js chunk and
  *  non-Latin font subsets are left to runtime caching, keeping the install small. */
@@ -45,13 +71,16 @@ function fontPreload(): Plugin {
   }
 }
 
-export default defineConfig({
-  plugins: [react(), serviceWorker(), fontPreload()],
-  server: {
-    proxy: {
-      '/api': api,
-      '/ws': { target: api.replace(/^http/, 'ws'), ws: true },
+export default defineConfig(async ({ command }) => {
+  const api = command === 'serve' ? await devApi() : LOCAL
+  return {
+    plugins: [react(), serviceWorker(), fontPreload()],
+    server: {
+      proxy: {
+        '/api': { target: api, changeOrigin: true, configure: explainErrors(api) },
+        '/ws': { target: api.replace(/^http/, 'ws'), ws: true, changeOrigin: true },
+      },
     },
-  },
-  build: { sourcemap: false, target: 'es2022' },
+    build: { sourcemap: false, target: 'es2022' },
+  }
 })
