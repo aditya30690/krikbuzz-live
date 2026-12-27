@@ -26,6 +26,7 @@ from app.ai.commentary import (
 from app.ai.facts import load_facts
 from app.ai.llm import LLM, AIUnavailable, Model, Reply, default_chains
 from app.ai.summary import summarise
+from app.cricket.teams import TEAMS
 from app.routes.ai import ensure_summaries
 
 pytestmark = pytest.mark.anyio
@@ -571,6 +572,7 @@ async def test_router_answers_paraphrases_seen_on_production(app):
     assert (cur.fow[-1] in last) if cur.fow else last.startswith("No wicket")
     top = route("Who is the highest run scorer?", f)
     assert "top scorer" in top and "s's" not in top  # possessive: Falcons', not Falcons's
+    assert "1 extras" not in route("How many extras?", f)  # plurals: 1 wide, 2 byes
 
 
 async def test_local_model_is_streamed_so_cancelled_calls_free_their_slot():
@@ -595,3 +597,15 @@ async def test_local_model_is_streamed_so_cancelled_calls_free_their_slot():
     assert seen["stream"] is True
     assert reply.text == '{"block": false}' and reply.tokens == 42
     await llm.aclose()
+
+
+def test_questions_about_people_outside_this_match_are_refused():
+    """'How many centuries does Virat Kohli have?' was answered with this game's milestones."""
+    on = ask_mod.outside_names
+    assert on("How many centuries does Virat Kohli have?") == ["Virat", "Kohli"]
+    assert on("What is the capital of France?") == ["France"]
+    assert on("Is Rohit Sharma playing?") == ["Sharma"]
+    for ok in ("Who is the top scorer?", "What is the Required Run Rate?", "Thar Falcons score?"):
+        assert on(ok) == []
+    players = [p for t in TEAMS for p in t["players"]]
+    assert on(f"How many runs has {players[0]} scored?") == []

@@ -27,6 +27,33 @@ REFUSAL = (
 UNVERIFIED = "I couldn't verify an answer to that from the match data, so I won't guess."
 
 _SURNAMES = {p.split()[-1].lower() for t in TEAMS for p in t["players"]}
+# Capitalised words a question may contain without naming someone outside this match.
+_KNOWN = {w.lower() for t in TEAMS for p in t["players"] + [t["name"]] for w in p.split()} | set(
+    "i ai drs t20 ask match live arena krikbuzz what who whos whose how which when where why is "
+    "are was were did does do has have had can could will would should tell show give the a an "
+    "in of on and or please compare number name list any anyone so far this that today over "
+    "overs innings ignore system required run rate rates score total target wicket wickets runs "
+    "six sixes four fours boundary boundaries bowler bowlers batter batters batsman strike "
+    "partnership extras wides century fifty top best most highest last next previous current "
+    "first second team teams game player players captain".split()
+)
+
+
+def outside_names(question: str) -> list[str]:
+    """Capitalised names that are not players or teams of this match ("How many centuries does
+    Virat Kohli have?" was answered with this game's milestones)."""
+    words = []
+    for sentence in re.split(r"[.?!:;]\s+", question):
+        words += (
+            re.findall(r"\b[A-Z][a-z]{2,}\b", sentence)[1:]
+            if sentence[:1].isupper()
+            else (re.findall(r"\b[A-Z][a-z]{2,}\b", sentence))
+        )
+    return [w for w in words if w.lower() not in _KNOWN]
+
+
+def _pl(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
 
 
 def _has(q: str, *words: str) -> bool:
@@ -88,8 +115,8 @@ def route(q: str, f: Facts) -> str | None:
         return f"No wicket has fallen yet this innings ({team} {cur.runs}/{cur.wkts})."
     if _has(q, "partnership", "stand") and live:
         return (
-            f"The current partnership is {cur.partnership_runs} runs off "
-            f"{cur.partnership_balls} balls."
+            f"The current partnership is {_pl(cur.partnership_runs, 'run')} off "
+            f"{_pl(cur.partnership_balls, 'ball')}."
         )
     if _has(q, "boundaries", "boundary") and _has(q, "how many", "number of", "count"):
         return (
@@ -167,8 +194,8 @@ def route(q: str, f: Facts) -> str | None:
     if _has(q, "extras", "wides", "no-balls", "no balls", "noballs"):
         e = cur.extras
         return (
-            f"{sum(e.values())} extras so far: {e['wide']} wides, {e['noball']} no-balls, "
-            f"{e['bye']} byes, {e['legbye']} leg-byes."
+            f"{_pl(sum(e.values()), 'extra')} so far: {_pl(e['wide'], 'wide')}, "
+            f"{_pl(e['noball'], 'no-ball')}, {_pl(e['bye'], 'bye')}, {_pl(e['legbye'], 'leg-bye')}."
         )
     if _has(q, "batting", "at the crease", "on strike", "batsmen", "batters") and live:
         p = TEAMS[cur.team]["players"]
@@ -231,6 +258,8 @@ def verify(raw: str, question: str, f: Facts) -> str | None:
 
 async def answer(question: str, f: Facts, llm: LLM) -> tuple[str, str]:
     """Returns (answer, source) where source is router | ai | refusal."""
+    if outside_names(question):
+        return REFUSAL, "refusal"
     direct = route(question, f)
     if direct:
         return direct, "router"
