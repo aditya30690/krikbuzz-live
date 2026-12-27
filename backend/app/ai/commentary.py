@@ -14,6 +14,7 @@ and sent with source="template" so fans can see it is not AI.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -36,13 +37,29 @@ LOW_WATER = int(os.environ.get("COMMENTARY_LOW_WATER", "40"))  # refill below th
 # model: ~4 s per line vs a ball every 2.5 s) must write for a ball it can still reach in time.
 LEAD = int(os.environ.get("COMMENTARY_LEAD", "1"))
 MAX_LEN = 160
+# Spend the model only on key deliveries (FOUR, SIX, WICKET, end of an innings); every other ball
+# gets its labelled template at once. For a CPU-only model on a burstable VM: writing a line for
+# every ball kept the model busy around the clock, used up the VM's CPU credits and slowed every
+# AI feature ~10x (27 Dec). With this, Ask, moderation and summaries get the CPU when fans need it.
+KEY_ONLY = os.environ.get("COMMENTARY_KEY_ONLY", "").lower() in ("1", "true", "yes")
+
+
+def key_delivery(b: dict) -> bool:
+    return bool(
+        b.get("event") in ("FOUR", "SIX", "WICKET")
+        or b.get("wicket")
+        or b.get("marker") in ("innings_end", "match_end")
+    )
 
 
 # ---------------------------------------------------------------- projection
 def project(match_id: str, state: dict, last_seq: int, upto_seq: int) -> list[dict]:
     """Deliveries last_seq+1..upto_seq exactly as Simulator.bowl would produce them
     (assuming no admin-forced balls in between)."""
-    st = GameState.from_json(state)
+    # Deep copy: from_json is shallow, and playing deliveries mutated the snapshot's nested
+    # dicts, so every later projection from the same snapshot started from a corrupted state and
+    # its lines no longer matched the balls actually bowled (silently lost as templates).
+    st = GameState.from_json(copy.deepcopy(state))
     out = []
     for seq in range(last_seq + 1, upto_seq + 1):
         if st.finished:
@@ -367,8 +384,16 @@ class CommentaryService:
         if ahead >= LOW_WATER:
             return 0
         start = last + max(ahead + 1, LEAD)
-        future = project(self.sim.match_id, state, last, start + BATCH - 1)
+        future = project(
+            self.sim.match_id, state, last, start + (LOW_WATER if KEY_ONLY else BATCH) - 1
+        )
         todo = {b["seq"]: b for b in future if b["seq"] >= start and b["seq"] not in self.cache}
+        if KEY_ONLY:
+            for seq in [q for q, b in todo.items() if not key_delivery(b)]:
+                self.cache[seq] = (fingerprint(todo.pop(seq)), None, None)  # template, no call
+            todo = dict(list(todo.items())[:BATCH])
+            if not todo:
+                return 0
         chain = getattr(self.llm, "chains", {}).get("commentary", [])
         local = next((m for m in chain if m.available()), None)
         local = local is not None and local.provider == "local"

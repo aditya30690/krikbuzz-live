@@ -609,3 +609,47 @@ def test_questions_about_people_outside_this_match_are_refused():
         assert on(ok) == []
     players = [p for t in TEAMS for p in t["players"]]
     assert on(f"How many runs has {players[0]} scored?") == []
+
+
+async def test_key_only_commentary_calls_the_model_only_for_key_deliveries(app, monkeypatch):
+    """COMMENTARY_KEY_ONLY: FOUR/SIX/WICKET/innings end get a model call; every other ball is a
+    labelled template with no call (a CPU-only model on a burstable VM used up its credits)."""
+    import app.ai.commentary as cm
+
+    monkeypatch.setattr(cm, "KEY_ONLY", True)
+    monkeypatch.setattr(cm, "BATCH", 1)
+    monkeypatch.setattr(cm, "LOW_WATER", 30)
+    sim = sim_for(app)
+    await sim.bowl()
+    state, last = sim.snapshot
+    future = {b["seq"]: b for b in project("demo", state, last, last + 80)}
+
+    def write(task, user):
+        seq = int(user.split(":")[0])
+        assert "\n" not in user and cm.key_delivery(future[seq])  # only key balls reach the model
+        return json.dumps({str(seq): "A line."})
+
+    fake = FakeLLM(write)
+    fake.chains = {"commentary": [Model("local", "q")]}
+    fake.chains["commentary"][0].available = lambda: True
+    svc = CommentaryService(fake, sim)
+    for _ in range(40):
+        await svc.plan_once()
+    keys = [q for q in range(last + 1, last + 31) if cm.key_delivery(future[q])]
+    assert len(fake.calls) == len(keys)
+    assert all(q in svc.cache for q in range(last + 1, last + 31))
+    assert all(svc.cache[q][1] is None for q in svc.cache if not cm.key_delivery(future[q]))
+
+
+async def test_projection_does_not_mutate_the_snapshot(app):
+    """The planner projects from the same snapshot several times per ball; a shallow copy let
+    each projection corrupt the next, so later lines never matched the real deliveries."""
+    sim = sim_for(app)
+    await sim.bowl()
+    state, last = sim.snapshot
+    before = json.dumps(state, sort_keys=True)
+    first = [fingerprint(b) for b in project("demo", state, last, last + 30)]
+    assert json.dumps(state, sort_keys=True) == before
+    assert [fingerprint(b) for b in project("demo", state, last, last + 30)] == first
+    actual = [await sim.bowl() for _ in range(30)]
+    assert [fingerprint(b) for b in actual] == first
