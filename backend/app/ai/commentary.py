@@ -36,9 +36,6 @@ LOW_WATER = int(os.environ.get("COMMENTARY_LOW_WATER", "40"))  # refill below th
 # model: ~4 s per line vs a ball every 2.5 s) must write for a ball it can still reach in time.
 LEAD = int(os.environ.get("COMMENTARY_LEAD", "1"))
 MAX_LEN = 160
-# Concurrent requests to a local model. CPU decoding of a small model is memory-bound, so a few
-# sequences decoded together give more lines per second than one at a time (measured on the VM).
-PARALLEL = max(1, int(os.environ.get("COMMENTARY_PARALLEL", "1")))
 
 
 # ---------------------------------------------------------------- projection
@@ -370,44 +367,28 @@ class CommentaryService:
         if ahead >= LOW_WATER:
             return 0
         start = last + max(ahead + 1, LEAD)
+        future = project(self.sim.match_id, state, last, start + BATCH - 1)
+        todo = {b["seq"]: b for b in future if b["seq"] >= start and b["seq"] not in self.cache}
         chain = getattr(self.llm, "chains", {}).get("commentary", [])
         local = next((m for m in chain if m.available()), None)
         local = local is not None and local.provider == "local"
-        n = PARALLEL if local else 1
-        future = project(self.sim.match_id, state, last, start + BATCH * n - 1)
-        todo = {b["seq"]: b for b in future if b["seq"] >= start and b["seq"] not in self.cache}
-        items = list(todo.items())
-        chunks = [dict(items[i : i + BATCH]) for i in range(0, len(items), BATCH)][:n]
-
-        async def ask(part: dict[int, dict]):
-            reply = await self.llm.complete(
-                "commentary",
-                LOCAL_SYSTEM if local else SYSTEM,
-                "\n".join(
-                    (f"{q}: {describe(b)}" if local else ball_line(b)) for q, b in part.items()
-                ),
-                max_tokens=60 * len(part) if local else 6000,
-                budget=30,
-                json_mode=batch_schema(part) if local else False,
-            )
-            return part, reply
-
-        results = await asyncio.gather(*(ask(c) for c in chunks), return_exceptions=True)
-        done = [r for r in results if not isinstance(r, BaseException)]
-        if not done and results:
-            raise results[0]
-        accepted = 0
-        for part, reply in done:
-            lines = parse_batch(reply.text, part)
-            accepted += len(lines)
-            self.stats["batches"] += 1
-            self.stats["rejected_lines"] += len(part) - len(lines)
-            for seq, b in part.items():  # rejected: settle as a labelled template, do not retry
-                if seq not in lines:
-                    self.cache[seq] = (fingerprint(b), None, None)
-            for seq, text in lines.items():
-                self.cache[seq] = (fingerprint(part[seq]), text, reply.model)
-        return accepted
+        reply = await self.llm.complete(
+            "commentary",
+            LOCAL_SYSTEM if local else SYSTEM,
+            "\n".join((f"{q}: {describe(b)}" if local else ball_line(b)) for q, b in todo.items()),
+            max_tokens=60 * len(todo) if local else 6000,
+            budget=30,
+            json_mode=batch_schema(todo) if local else False,
+        )
+        lines = parse_batch(reply.text, todo)
+        self.stats["batches"] += 1
+        self.stats["rejected_lines"] += len(todo) - len(lines)
+        for seq, b in todo.items():  # rejected: settle as a labelled template, do not retry
+            if seq not in lines:
+                self.cache[seq] = (fingerprint(b), None, None)
+        for seq, text in lines.items():
+            self.cache[seq] = (fingerprint(todo[seq]), text, reply.model)
+        return len(lines)
 
     async def run(self) -> None:
         loop = asyncio.get_running_loop()

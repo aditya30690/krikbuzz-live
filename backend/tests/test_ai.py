@@ -544,34 +544,3 @@ async def test_router_milestones_and_first_innings_required_rate(app):
     assert ask_mod.route("Has anyone hit a fifty?", f).startswith(("No one", "Yes"))
     assert ask_mod.route("What is the required run rate?", f).startswith("There is no target yet")
     assert "/" in ask_mod.route("What's the score?", f)  # score rule unchanged
-
-
-async def test_local_commentary_runs_parallel_single_ball_requests(app, monkeypatch):
-    """COMMENTARY_PARALLEL: a CPU-bound local model gets N one-ball requests at once (more lines
-    per second than one at a time); each ball is settled exactly once."""
-    import app.ai.commentary as cm
-
-    monkeypatch.setattr(cm, "BATCH", 1)
-    monkeypatch.setattr(cm, "PARALLEL", 3)
-    sim = sim_for(app)
-    await sim.bowl()
-    live, peak = 0, 0
-
-    async def slow(task, user):
-        nonlocal live, peak
-        live += 1
-        peak = max(peak, live)
-        await asyncio.sleep(0.05)
-        live -= 1
-        seq = user.split(":")[0]
-        assert "\n" not in user  # one delivery per request
-        return json.dumps({seq: "A line that does not match the delivery at all."})
-
-    fake = FakeLLM(lambda t, u: slow(t, u))
-    fake.chains = {"commentary": [Model("local", "q")]}
-    fake.chains["commentary"][0].available = lambda: True
-    svc = CommentaryService(fake, sim)
-    await svc.plan_once()
-    assert peak == 3 and len(fake.calls) == 3
-    seqs = sorted(svc.cache)
-    assert len(seqs) == 3 and seqs == list(range(seqs[0], seqs[0] + 3))
