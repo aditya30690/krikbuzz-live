@@ -527,7 +527,9 @@ async def test_router_answers_bowling_and_wicket_questions_from_the_live_innings
     assert f"lost {cur.wkts} wicket" in w and f"{cur.runs}/{cur.wkts}" in w
     top = max(cur.bat.values(), key=lambda b: (b.runs, -b.balls))
     assert ask_mod.route("Who has the most runs?", f).startswith(top.name)  # batting unchanged
-    assert "best figures" in ask_mod.route("Who has taken the most wickets?", f)
+    mw = ask_mod.route("Who has taken the most wickets?", f)
+    took = any(b.wkts for b in cur.bowl.values())  # run-outs are not bowlers' wickets
+    assert "best figures" in mw if took else mw.startswith("No bowler has taken a wicket")
 
 
 async def test_router_milestones_and_first_innings_required_rate(app):
@@ -653,3 +655,20 @@ async def test_projection_does_not_mutate_the_snapshot(app):
     assert [fingerprint(b) for b in project("demo", state, last, last + 30)] == first
     actual = [await sim.bowl() for _ in range(30)]
     assert [fingerprint(b) for b in actual] == first
+
+
+async def test_most_wickets_before_any_wicket_says_so(app):
+    """'Who has taken the most wickets?' answered '0 for 6' as the best figures at 0 wickets."""
+    sim = sim_for(app)
+    for _ in range(6):
+        await sim.bowl()
+    async with app.state.sessionmaker() as db:
+        f = await load_facts(db, "demo")
+    cur = f.innings[f.state.innings]
+    for b in cur.bowl.values():
+        b.wkts = 0
+    assert ask_mod.route("Who has taken the most wickets?", f).startswith(
+        "No bowler has taken a wicket yet"
+    )
+    next(iter(cur.bowl.values())).wkts = 2
+    assert "best figures: 2 for" in ask_mod.route("Who has taken the most wickets?", f)

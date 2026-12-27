@@ -1788,6 +1788,16 @@ table.card-table {
   gap: 12px;
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+/* The choice control keeps its full width (Minimal / Off were clipped behind a hidden scroll
+   next to a long hint); the text takes the rest, and the control wraps below when space runs out. */
+.setting > .tabs {
+  flex-shrink: 0;
+}
+.setting > div:first-child:not(.tabs) {
+  flex: 1 1 220px;
+  min-width: 0;
 }
 .setting:last-child {
   border-bottom: 0;

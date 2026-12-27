@@ -185,6 +185,8 @@ def route(q: str, f: Facts) -> str | None:
         return f"{bt.name} is {_poss(team)} top scorer with {bt.runs} off {bt.balls} balls."
     if _has(q, "best bowler", "most wickets", "best bowling", "best figures"):
         bw = max(cur.bowl.values(), key=lambda b: (b.wkts, -b.runs))
+        if not bw.wkts:  # "0 for 6" was given as the best figures before any wicket fell
+            return f"No bowler has taken a wicket yet this innings ({team} {cur.runs}/{cur.wkts})."
         ov = overs_str(bw.legal)
         return f"{bw.name} has the best figures: {bw.wkts} for {bw.runs} in {ov} overs."
     if _has(q, "sixes", "six") and _has(q, "how many", "number of", "count"):
