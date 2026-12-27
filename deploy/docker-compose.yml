@@ -62,7 +62,9 @@ services:
     profiles: [llm]
     command: ["-m", "/models/${LOCAL_LLM_FILE:-qwen2.5-1.5b-instruct-q4_k_m.gguf}", "-t", "2", "-c", "8192", "-np", "4", "--host", "0.0.0.0", "--port", "8080"]
     volumes: ["/opt/llm:/models:ro"]
-    cpus: 1.5
+    # LLM_CPUS: a burstable VM with no CPU credits left runs at its baseline (B2als_v2: ~0.6 vCPU
+    # in all). Production uses 0.40 so the whole stack stays under baseline and credits rebuild.
+    cpus: ${LLM_CPUS:-1.5}
     cpu_shares: 128
     mem_limit: 2g
     restart: unless-stopped
