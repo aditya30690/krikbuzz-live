@@ -612,7 +612,7 @@ def test_questions_about_people_outside_this_match_are_refused():
 
 
 async def test_key_only_commentary_calls_the_model_only_for_key_deliveries(app, monkeypatch):
-    """COMMENTARY_KEY_ONLY: FOUR/SIX/WICKET/innings end get a model call; every other ball is a
+    """With COMMENTARY_KEY_ONLY set, a FOUR, SIX, WICKET or innings end gets a model call; every other ball is a
     labelled template with no call (a CPU-only model on a burstable VM used up its credits)."""
     import app.ai.commentary as cm
 

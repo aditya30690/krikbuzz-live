@@ -4,3 +4,9 @@
 # 2. e2e test: a deliberately broken, expired fake JWT ({"sub":"x","exp":1}, signature "bad");
 #    the script now builds it at runtime.
 98b49671d79839c49646a0964d6a271330b9b7da:frontend/scripts/e2e-auth.mjs:generic-api-key:164
+# 3. .env.example: EMPTY placeholders `MISTRAL_API_KEY=` and `AZURE_OPENAI_KEY=`; the generic rule
+#    read the next line's variable name. Comment lines now separate them.
+cf0bc1267601f73be719c46d561f5ce31f663671:.env.example:generic-api-key:30
+cf0bc1267601f73be719c46d561f5ce31f663671:.env.example:generic-api-key:32
+# 4. test docstring: the words "FOUR/SIX/WICKET/innings" after "COMMENTARY_KEY_ONLY:"; reworded.
+cf0bc1267601f73be719c46d561f5ce31f663671:backend/tests/test_ai.py:generic-api-key:615
