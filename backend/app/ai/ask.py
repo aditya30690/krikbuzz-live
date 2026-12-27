@@ -33,6 +33,10 @@ def _has(q: str, *words: str) -> bool:
     return any(re.search(rf"\b{w}\b", q) for w in words)
 
 
+def _poss(name: str) -> str:
+    return name + ("'" if name.endswith("s") else "'s")
+
+
 def route(q: str, f: Facts) -> str | None:
     """Exact answers for common questions; None when the question needs the LLM."""
     q = q.lower()
@@ -60,7 +64,51 @@ def route(q: str, f: Facts) -> str | None:
                 f"No one has scored {label} in this game yet; the highest score is "
                 f"{hi.name}'s {hi.runs} off {hi.balls}."
             )
-    if _has(q, "score", "scorecard") and not _has(q, "top", "highest", "most", "who"):
+    # Paraphrases measured on production that missed the router and timed out on the model.
+    if _has(q, "over") and _has(q, "expensive", "most runs", "biggest", "costliest") and cur.overs:
+        o = max(cur.overs, key=lambda k: (cur.overs[k], -k))
+        return (
+            f"The most expensive over this innings was the {ordinal(o + 1)}, bowled by "
+            f"{cur.over_bowler[o]}: {cur.overs[o]} runs."
+        )
+    if _has(q, "compare", "both innings", "each innings"):
+        parts = [
+            f"innings {i.no}: {TEAMS[i.team]['name']} {i.runs}/{i.wkts} "
+            f"in {overs_str(i.legal)} overs"
+            for i in sorted(inns.values(), key=lambda i: i.no)
+        ]
+        return "This game so far: " + "; ".join(parts) + "."
+    if _has(q, "which team", "what team", "who is batting first", "who batted first"):
+        return f"{team} are batting (innings {cur.no})."
+    if _has(
+        q, "last wicket", "latest wicket", "got out last", "out last", "who was out", "fell last"
+    ):
+        if cur.fow:
+            return f"The last wicket this innings: {cur.fow[-1]}."
+        return f"No wicket has fallen yet this innings ({team} {cur.runs}/{cur.wkts})."
+    if _has(q, "partnership", "stand") and live:
+        return (
+            f"The current partnership is {cur.partnership_runs} runs off "
+            f"{cur.partnership_balls} balls."
+        )
+    if _has(q, "boundaries", "boundary") and _has(q, "how many", "number of", "count"):
+        return (
+            f"{team} have hit {cur.fours + cur.sixes} boundaries this innings: "
+            f"{cur.fours} fours and {cur.sixes} sixes."
+        )
+    if _has(q, "strike rate") and cur.bat:
+        bt = max(cur.bat.values(), key=lambda b: (b.runs, -b.balls))
+        if not _has(q, "top", "highest", "best") and live:
+            bt = cur.bat.get(st.striker, bt)
+        sr = round(bt.runs * 100 / bt.balls, 1) if bt.balls else 0
+        return f"{bt.name} has {bt.runs} off {bt.balls} balls, a strike rate of {sr}."
+    team_total = _has(q, "total", "how many runs", "runs so far", "runs have they") and not _has(
+        q, "who", "need", "needs", "bowler", "over", "conceded", "target", "extras", "wides",
+        "sixes", "fours", "boundaries", "wickets", "partnership",
+    )  # fmt: skip
+    if team_total or (
+        _has(q, "score", "scorecard") and not _has(q, "top", "highest", "most", "who")
+    ):
         return f"{team} are {cur.runs}/{cur.wkts} after {overs_str(cur.legal)} overs."
     if _has(q, "required rate", "required run rate", "rrr", "need", "needs", "target", "chase"):
         if st.innings == 2 and st.target and not st.finished:
@@ -102,9 +150,12 @@ def route(q: str, f: Facts) -> str | None:
             f"{team} have lost {cur.wkts} wicket{'s' if cur.wkts != 1 else ''} this innings "
             f"({cur.runs}/{cur.wkts} after {overs_str(cur.legal)} overs)."
         )
-    if _has(q, "top scorer", "top-scorer", "highest score", "most runs", "top score"):
+    if _has(
+        q, "top scorer", "top-scorer", "highest score", "most runs", "top score", "run scorer",
+        "leading run", "run charts", "top batter", "best batter",
+    ):  # fmt: skip
         bt = max(cur.bat.values(), key=lambda b: (b.runs, -b.balls))
-        return f"{bt.name} is {team}'s top scorer with {bt.runs} off {bt.balls} balls."
+        return f"{bt.name} is {_poss(team)} top scorer with {bt.runs} off {bt.balls} balls."
     if _has(q, "best bowler", "most wickets", "best bowling", "best figures"):
         bw = max(cur.bowl.values(), key=lambda b: (b.wkts, -b.runs))
         ov = overs_str(bw.legal)

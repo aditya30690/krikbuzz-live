@@ -544,3 +544,54 @@ async def test_router_milestones_and_first_innings_required_rate(app):
     assert ask_mod.route("Has anyone hit a fifty?", f).startswith(("No one", "Yes"))
     assert ask_mod.route("What is the required run rate?", f).startswith("There is no target yet")
     assert "/" in ask_mod.route("What's the score?", f)  # score rule unchanged
+
+
+async def test_router_answers_paraphrases_seen_on_production(app):
+    """Questions that missed the router on production and timed out on the model are now
+    answered from the data; per-player and extras questions are not mistaken for the total."""
+    sim = sim_for(app)
+    for _ in range(40):
+        await sim.bowl()
+    async with app.state.sessionmaker() as db:
+        f = await load_facts(db, "demo")
+    cur = f.innings[f.state.innings]
+    total = f"{cur.runs}/{cur.wkts}"
+    route = ask_mod.route
+    assert total in route("How many runs have they made so far?", f)
+    assert total in route("What is the current total?", f)
+    assert "extras so far" in route("How many extras in total?", f)
+    assert f"{cur.fours + cur.sixes} boundaries" in route("How many boundaries have been hit?", f)
+    o = max(cur.overs, key=lambda k: (cur.overs[k], -k))
+    assert f"{cur.overs[o]} runs" in route("Which over was the most expensive?", f)
+    assert "partnership" in route("What is the partnership?", f)
+    assert "strike rate" in route("What's the strike rate of the top scorer?", f)
+    assert route("Compare both innings", f).startswith("This game so far: innings 1")
+    assert "batting" in route("Which team is batting?", f)
+    last = route("Who got out last?", f)
+    assert (cur.fow[-1] in last) if cur.fow else last.startswith("No wicket")
+    top = route("Who is the highest run scorer?", f)
+    assert "top scorer" in top and "s's" not in top  # possessive: Falcons', not Falcons's
+
+
+async def test_local_model_is_streamed_so_cancelled_calls_free_their_slot():
+    """llama.cpp only notices a closed connection while streaming; non-streamed calls that were
+    pre-empted or timed out kept generating and starved every later request (27 Dec)."""
+    seen = {}
+
+    async def handler(req):
+        seen.update(json.loads(req.content))
+        events = [
+            {"choices": [{"delta": {"role": "assistant"}}]},
+            {"choices": [{"delta": {"content": '{"block": '}}]},
+            {"choices": [{"delta": {"content": "false}"}}]},
+            {"choices": [], "usage": {"total_tokens": 42}},
+        ]
+        body = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    llm = LLM("", "", default_chains("", "qwen"), local_url="http://llm:8080")
+    llm._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    reply = await llm.complete("moderation", "s", "q", max_tokens=20, budget=5, json_mode=True)
+    assert seen["stream"] is True
+    assert reply.text == '{"block": false}' and reply.tokens == 42
+    await llm.aclose()

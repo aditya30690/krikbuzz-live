@@ -11,6 +11,7 @@ and callers have a deterministic fallback.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -310,6 +311,11 @@ class LLM:
             "max_tokens": max_tokens,
             "temperature": 0.7 if not json_mode else 0.2,
             "cache_prompt": True,
+            # Streamed so that a cancelled call (pre-empted by a fan's Ask/moderation, or past its
+            # budget) closes the connection and llama.cpp stops generating. A non-streamed
+            # request keeps its slot busy to the end: on 27 Dec abandoned calls piled up in all 4
+            # slots, generation fell from ~11 to 0.4 tokens/s and every Ask timed out.
+            "stream": True,
         }
         if isinstance(json_mode, dict):
             body["response_format"] = {"type": "json_schema", "schema": json_mode}
@@ -320,15 +326,33 @@ class LLM:
             # run, allowed in the next); at 0 a 14-message set was 14/14 on two passes.
             body["response_format"] = {"type": "json_object"}
             body["temperature"] = 0.0
-        r = await self._http.post(
-            f"{self.local_url}/v1/chat/completions", json=body, timeout=httpx.Timeout(None)
-        )
-        self._handle_status(m, r)
-        data = r.json()
-        text = (data["choices"][0]["message"].get("content") or "").strip()
+        url = f"{self.local_url}/v1/chat/completions"
+        async with self._http.stream("POST", url, json=body, timeout=httpx.Timeout(None)) as r:
+            if r.status_code != 200 or "text/event-stream" not in r.headers.get("content-type", ""):
+                await r.aread()
+                self._handle_status(m, r)
+                data = r.json()  # a server that ignores "stream" answers with one JSON body
+                text = (data["choices"][0]["message"].get("content") or "").strip()
+                tokens = data.get("usage", {}).get("total_tokens", 0)
+            else:
+                parts, tokens = [], 0
+                async for line in r.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    chunk = line[5:].strip()
+                    if chunk == "[DONE]":
+                        break
+                    try:
+                        ev = json.loads(chunk)
+                    except ValueError:
+                        continue
+                    for ch in ev.get("choices") or []:
+                        parts.append((ch.get("delta") or {}).get("content") or "")
+                    tokens = (ev.get("usage") or {}).get("total_tokens", tokens)
+                text = "".join(parts).strip()
         if not text:
             raise AIUnavailable(f"{m.label} empty reply")
-        return Reply(text, m.label, data.get("usage", {}).get("total_tokens", 0))
+        return Reply(text, m.label, tokens)
 
     async def _gemini(
         self, m: Model, system: str, user: str, max_tokens: int, json_mode: bool
