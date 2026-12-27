@@ -90,7 +90,7 @@ def player_line(name: str, inns: dict) -> str:
             sr = round(b.runs * 100 / b.balls, 1) if b.balls else 0
             how = f", out ({b.out})" if b.out else ", not out"
             parts.append(
-                f"batting: {b.runs} off {b.balls} balls ({_pl(b.fours, 'four')}, "
+                f"batting: {b.runs} off {_pl(b.balls, 'ball')} ({_pl(b.fours, 'four')}, "
                 f"{_pl(b.sixes, 'six').replace('sixs', 'sixes')}, strike rate {sr}){how}"
             )
         w = next((w for w in i.bowl.values() if w.name == name), None)
