@@ -5,6 +5,14 @@
 set -eu
 cd "$(dirname "$0")"
 docker compose build -q api1 api2 web
+# The CPU-bound model (if running) is paused during the hand-over so the instances starting up and
+# taking the simulator lease get the CPU: on 27 Dec, a deploy under a saturated model produced the
+# only two delivery gaps above 3 s that day (5.2 s). AI calls wait or fall back meanwhile.
+llm_paused=""
+if [ "$(docker inspect -f '{{.State.Running}}' krikbuzz-llm-1 2>/dev/null)" = true ]; then
+  docker pause krikbuzz-llm-1 >/dev/null && llm_paused=1
+fi
+trap '[ -n "$llm_paused" ] && docker unpause krikbuzz-llm-1 >/dev/null 2>&1 || true' EXIT
 for s in api1 api2; do
   docker compose up -d --no-deps --no-build --force-recreate "$s" 2>/dev/null
   i=0
