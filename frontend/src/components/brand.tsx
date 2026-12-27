@@ -78,12 +78,13 @@ export function Icon({ name, size = 18, ...rest }: { name: IconName; size?: numb
 
 /** Initials avatar, or the uploaded image. */
 export function Avatar({ name, src, size = 36 }: { name: string; src?: string | null; size?: number }) {
-  const initials = name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase()
+  // First letter or digit of each word, so "Kabir (demo)" is KD, not K(; symbols-only names fall back to ?.
+  const initials =
+    (name.match(/[\p{L}\p{N}][^\s]*/gu) ?? [])
+      .map((w) => w[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || '?'
   let h = 0
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360
   return src ? (
