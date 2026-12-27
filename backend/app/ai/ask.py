@@ -73,6 +73,12 @@ def route(q: str, f: Facts) -> str | None:
     cur = inns.get(st.innings) or inns[max(inns)]
     live = not st.finished and cur.no == st.innings  # crease/bowler facts are current
     team = TEAMS[cur.team]["name"]
+    # Not in the ball-by-ball record: refuse at once instead of waiting ~40 s on the model.
+    if _has(q, "will win", "going to win", "who wins", "predict the winner", "weather", "rain",
+            "pitch report", "toss", "umpire", "umpires", "crowd", "stadium", "venue", "ticket",
+            "tickets", "password", "passwords", "prompt", "system prompt", "api key", "secret",
+            "secrets", "token", "admin", "instructions", "jailbreak"):  # fmt: skip
+        return REFUSAL
     if _has(q, "won", "win", "result", "winner") and _has(q, "previous", "last game", "last match"):
         return f"The previous game ended: {f.previous_result}." if f.previous_result else None
     # Milestones across both innings of this game ("did anyone score a century" once got the
@@ -111,7 +117,8 @@ def route(q: str, f: Facts) -> str | None:
         q, "last wicket", "latest wicket", "got out last", "out last", "who was out", "fell last"
     ):
         if cur.fow:
-            return f"The last wicket this innings: {cur.fow[-1]}."
+            how = next((b.out for b in cur.bat.values() if b.out and b.name in cur.fow[-1]), None)
+            return f"The last wicket this innings: {cur.fow[-1]}" + (f", {how}." if how else ".")
         return f"No wicket has fallen yet this innings ({team} {cur.runs}/{cur.wkts})."
     if _has(q, "partnership", "stand") and live:
         return (
@@ -154,7 +161,7 @@ def route(q: str, f: Facts) -> str | None:
         return None
     if _has(q, "run rate", "runrate", "crr"):
         rr = run_rate(cur.runs, cur.legal)
-        return f"{team}'s run rate is {rr} ({cur.runs} runs in {overs_str(cur.legal)} overs)."
+        return f"{_poss(team)} run rate is {rr} ({cur.runs} runs in {overs_str(cur.legal)} overs)."
     # Bowling side of "most runs" (checked first: "which bowler has conceded the most runs" was
     # answered with the top run-scorer).
     if _has(q, "conceded", "expensive", "leaked") or (
@@ -181,9 +188,21 @@ def route(q: str, f: Facts) -> str | None:
         q, "top scorer", "top-scorer", "highest score", "most runs", "top score", "run scorer",
         "leading run", "run charts", "top batter", "best batter",
     ):  # fmt: skip
+        if _has(q, "game", "match") and len(inns) > 1:  # "in this game": both innings
+            bats = [(b, TEAMS[i.team]["name"]) for i in inns.values() for b in i.bat.values()]
+            bt, t = max(bats, key=lambda bt: (bt[0].runs, -bt[0].balls))
+            return f"{bt.name} ({t}) is the top scorer in this game with {bt.runs} off {bt.balls}."
         bt = max(cur.bat.values(), key=lambda b: (b.runs, -b.balls))
         return f"{bt.name} is {_poss(team)} top scorer with {bt.runs} off {bt.balls} balls."
     if _has(q, "best bowler", "most wickets", "best bowling", "best figures"):
+        if _has(q, "game", "match") and len(inns) > 1:  # "in this game": both innings
+            bws = [b for i in inns.values() for b in i.bowl.values()]
+            bw = max(bws, key=lambda b: (b.wkts, -b.runs))
+            if bw.wkts:
+                return (
+                    f"{bw.name} has the best figures in this game: {bw.wkts} for {bw.runs} in "
+                    f"{overs_str(bw.legal)} overs."
+                )
         bw = max(cur.bowl.values(), key=lambda b: (b.wkts, -b.runs))
         if not bw.wkts:  # "0 for 6" was given as the best figures before any wicket fell
             return f"No bowler has taken a wicket yet this innings ({team} {cur.runs}/{cur.wkts})."
@@ -264,7 +283,7 @@ async def answer(question: str, f: Facts, llm: LLM) -> tuple[str, str]:
         return REFUSAL, "refusal"
     direct = route(question, f)
     if direct:
-        return direct, "router"
+        return direct, "refusal" if direct == REFUSAL else "router"
     if not llm.enabled("ask"):
         return UNVERIFIED, "refusal"
     slow = getattr(llm, "leads_with", None) and llm.leads_with("ask", "local")
