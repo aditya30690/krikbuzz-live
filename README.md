@@ -345,6 +345,7 @@ Load test: `python backend/scripts/loadtest.py --url wss://<host>/ws --clients 6
   - **Speed.** At full speed it takes about 4 to 5 s per line, against a ball every 2.5 s, and about half of its lines fail the outcome checks. That gave about 30% AI lines, the rest labelled templates.
   - **CPU credits.** The model ran above the burstable VM's CPU baseline around the clock. On 27 Dec a CPU micro-benchmark on the VM ran about 6x slower than its processor should, and the model fell to about 1 to 2 tokens/s, consistent with exhausted CPU credits.
   - **Current setting.** Production now runs `COMMENTARY_KEY_ONLY=1`: AI lines are written only for FOUR, SIX and WICKET, and every other ball gets a labelled template.
+  - **CPU cap.** Azure Metrics confirmed 0 CPU credits. The model is now capped at 0.40 CPU (`LLM_CPUS`), so the VM runs at about 26% of 2 vCPUs, under its ~30% baseline, and credits can rebuild. This also raised generation from about 1 to 2.5 tokens/s to about 4 to 6, because there is less throttling contention.
   - **Tried on 27 Dec:** other prompts, a lower temperature and parallel requests. None raised coverage; parallel requests made it worse and were reverted.
   - **Path forward.** A larger, hosted or GPU-backed model would raise coverage without changing the design, because the provider chain is already configurable.
 - **Ask questions that need the model** (outside the deterministic router) can time out and say the service is busy while the CPU is throttled. The router answers the common questions in under 1 s, from stored data.
