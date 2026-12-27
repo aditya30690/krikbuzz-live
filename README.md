@@ -154,7 +154,13 @@ PostgreSQL is the source of truth: a ball, its commentary and any prediction set
 
   Lines that fail are replaced by deterministic lines labelled `template`.
 - **Ask the Match.**
-  - **Router.** Common questions are answered by a deterministic router computed from stored balls: score, wickets, batting and bowling figures, milestones, required rate, last over, who is on strike.
+  - **Router.** Common questions are answered by a deterministic router computed from stored balls:
+    - score, wickets, required rate and target, last over, who is on strike;
+    - any named player's batting and bowling, and comparisons of up to three players;
+    - powerplay, middle and death overs, fall of wickets, economy, most sixes and fours, milestones;
+    - balls left, projected total, game number and the previous result.
+
+    On production, 10 of 10 player-figure checks matched values computed independently from the public balls API, each answered in about 0.1 s.
   - **Facts.** Anything else gives the model a numbered list of facts computed from the stored balls. The answer must cite the facts it used, and every number and name in it must appear in those facts, or the reply becomes a refusal.
   - **Unsupported and injected questions.** Off-topic, future and real-world questions are refused, and instructions in the question are treated as text.
 - **Innings summaries.** The model only rephrases highlights chosen by code, and each rewrite must keep its exact numbers and names.
@@ -348,6 +354,7 @@ Load test: `python backend/scripts/loadtest.py --url wss://<host>/ws --clients 6
   - **CPU cap.** Azure Metrics confirmed 0 CPU credits. The model is now capped at 0.40 CPU (`LLM_CPUS`), so the VM runs at about 26% of 2 vCPUs, under its ~30% baseline, and credits can rebuild. This also raised generation from about 1 to 2.5 tokens/s to about 4 to 6, because there is less throttling contention.
   - **Tried on 27 Dec:** other prompts, a lower temperature and parallel requests. None raised coverage; parallel requests made it worse and were reverted.
   - **Path forward.** A larger, hosted or GPU-backed model would raise coverage without changing the design, because the provider chain is already configurable.
+- **Commentary ceiling at the CPU cap.** Production logs show the capped model reading 6.4 tokens/s and writing 2.0 tokens/s, about 25 s per line, against a ball every 2.5 s. Even a 10-word line would take about 8 s, so an AI line for every ball needs roughly 10x this CPU. Shorter lines were tried on 27 Dec, did not raise coverage, and were reverted.
 - **Ask questions that need the model** (outside the deterministic router) can time out and say the service is busy while the CPU is throttled. The router answers the common questions in under 1 s, from stored data.
 - **Not yet tested on real devices:** push delivery to a phone, voice recognition, PWA installation and touch scrolling. They were verified in headless Chrome or with emulated devices only.
 - **The match is simulated.** There is no real-world cricket feed, by design, so Ask only knows this match.
