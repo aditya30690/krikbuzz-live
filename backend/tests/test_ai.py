@@ -681,3 +681,38 @@ async def test_most_wickets_before_any_wicket_says_so(app):
     )
     next(iter(cur.bowl.values())).wkts = 2
     assert "best figures: 2 for" in ask_mod.route("Who has taken the most wickets?", f)
+
+
+async def test_router_player_stats_comparisons_phases_and_history(app):
+    """Database-backed answers: a named player's batting/bowling, comparisons, powerplay and
+    death overs, economy, most sixes, balls left, projection and game number."""
+    sim = sim_for(app)
+    for _ in range(60):
+        await sim.bowl()
+    async with app.state.sessionmaker() as db:
+        f = await load_facts(db, "demo")
+    cur = f.innings[f.state.innings]
+    route = ask_mod.route
+    bt = max(cur.bat.values(), key=lambda b: b.balls)
+    a = route(f"How is {bt.name} batting?", f)
+    assert a.startswith(f"{bt.name} in this game") and f"{bt.runs} off {bt.balls} balls" in a
+    surname = bt.name.split()[-1]
+    assert f"{bt.runs} off {bt.balls}" in route(f"how many runs has {surname} scored", f)
+    bw = max(cur.bowl.values(), key=lambda b: b.legal)
+    assert f"{bw.wkts} for {bw.runs}" in route(f"What are {bw.name}'s bowling figures?", f)
+    both = route(f"Compare {bt.name} and {bw.name}", f)
+    assert both.index(bt.name) < both.index(bw.name)
+    pp = route("How many runs in the powerplay?", f)
+    assert f"{sum(cur.overs.get(o, 0) for o in range(6))} runs" in pp
+    assert "economy" in route("Who is the most economical bowler?", f)
+    sixes = max(b.sixes for i in f.innings.values() for b in i.bat.values())
+    ms = route("Who has hit the most sixes?", f)
+    assert (f": {sixes}." in ms) if sixes else ms.startswith("No sixes")
+    assert f"{120 - cur.legal} balls" in route("How many balls are left?", f)
+    assert f"game {f.state.game_no}" in route("Which game is this?", f)
+    assert "would finish on about" in route("What is the projected score?", f)
+    others = [p for t in TEAMS for p in t["players"]]
+    idle = next(p for p in others if all(
+        b.name != p for i in f.innings.values() for b in [*i.bat.values(), *i.bowl.values()]
+    ))  # fmt: skip
+    assert route(f"How did {idle} do?", f) == f"{idle} has not batted or bowled in this game yet."

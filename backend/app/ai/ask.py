@@ -60,6 +60,61 @@ def _has(q: str, *words: str) -> bool:
     return any(re.search(rf"\b{w}\b", q) for w in words)
 
 
+# Every player's full name, first name and surname (all unique across both rosters).
+_PLAYER_KEYS = sorted(
+    ((k.lower(), p) for t in TEAMS for p in t["players"] for k in (p, *p.split())),
+    key=lambda kp: -len(kp[0]),
+)
+
+
+def players_in(q: str) -> list[str]:
+    """Roster players named in a lower-cased question, in order of mention."""
+    found: dict[str, int] = {}
+    for key, name in _PLAYER_KEYS:
+        m = re.search(rf"\b{re.escape(key)}\b", q)
+        if m and name not in found:
+            found[name] = m.start()
+    return sorted(found, key=found.get)
+
+
+def _econ(runs: int, legal: int) -> float:
+    return round(runs * 6 / legal, 2) if legal else 0.0
+
+
+def player_line(name: str, inns: dict) -> str:
+    """This game's batting and bowling for one player, from the stored balls."""
+    parts = []
+    for i in sorted(inns.values(), key=lambda i: i.no):
+        b = next((b for b in i.bat.values() if b.name == name), None)
+        if b and b.balls + b.runs:
+            sr = round(b.runs * 100 / b.balls, 1) if b.balls else 0
+            how = f", out ({b.out})" if b.out else ", not out"
+            parts.append(
+                f"batting: {b.runs} off {b.balls} balls ({_pl(b.fours, 'four')}, "
+                f"{_pl(b.sixes, 'six').replace('sixs', 'sixes')}, strike rate {sr}){how}"
+            )
+        w = next((w for w in i.bowl.values() if w.name == name), None)
+        if w and w.legal + w.runs:
+            parts.append(
+                f"bowling: {w.wkts} for {w.runs} in {overs_str(w.legal)} overs "
+                f"(economy {_econ(w.runs, w.legal)})"
+            )
+    if not parts:
+        return f"{name} has not batted or bowled in this game yet."
+    return f"{name} in this game, " + "; ".join(parts) + "."
+
+
+def _phase(cur, lo: int, hi: int, label: str) -> str:
+    done = [o for o in range(lo, hi + 1) if o in cur.overs]
+    if not done:
+        return f"The {label} (overs {lo + 1}-{hi + 1}) has not started this innings."
+    runs = sum(cur.overs[o] for o in done)
+    return (
+        f"{label.capitalize()} (overs {lo + 1}-{hi + 1}) this innings: {runs} runs from "
+        f"{len(done)} over{'s' if len(done) != 1 else ''} (run rate {round(runs / len(done), 2)})."
+    )
+
+
 def _poss(name: str) -> str:
     return name + ("'" if name.endswith("s") else "'s")
 
@@ -79,6 +134,56 @@ def route(q: str, f: Facts) -> str | None:
             "tickets", "password", "passwords", "prompt", "system prompt", "api key", "secret",
             "secrets", "token", "admin", "instructions", "jailbreak"):  # fmt: skip
         return REFUSAL
+    # Named players: figures, comparisons (before team-level rules, which ignore names).
+    named = players_in(q)
+    if len(named) >= 2:
+        return " ".join(player_line(n, inns) for n in named[:3])
+    if named:
+        return player_line(named[0], inns)
+    if _has(q, "powerplay", "power play"):
+        return _phase(cur, 0, 5, "powerplay")
+    if _has(q, "death overs", "death", "last five overs", "last 5 overs"):
+        return _phase(cur, 15, 19, "death overs")
+    if _has(q, "middle overs"):
+        return _phase(cur, 6, 14, "middle overs")
+    if _has(q, "fall of wickets", "fow"):
+        return (
+            f"Fall of wickets this innings: {', '.join(cur.fow)}."
+            if cur.fow
+            else f"No wicket has fallen yet this innings ({team} {cur.runs}/{cur.wkts})."
+        )
+    if _has(q, "economy", "economical", "cheapest", "tightest"):
+        bws = [b for b in cur.bowl.values() if b.legal >= 6]
+        if not bws:
+            return "No bowler has completed an over yet this innings."
+        bw = min(bws, key=lambda b: (_econ(b.runs, b.legal), -b.legal))
+        return (
+            f"{bw.name} is the most economical bowler this innings: {bw.runs} runs in "
+            f"{overs_str(bw.legal)} overs (economy {_econ(bw.runs, bw.legal)})."
+        )
+    for word, attr in (("sixes", "sixes"), ("fours", "fours")):
+        if _has(q, word) and _has(q, "most", "who hit", "who has hit", "who hits"):
+            bats = [b for i in inns.values() for b in i.bat.values()]
+            bt = max(bats, key=lambda b: (getattr(b, attr), b.runs))
+            n = getattr(bt, attr)
+            if not n:
+                return f"No {word} have been hit in this game yet."
+            return f"{bt.name} has hit the most {word} in this game: {n}."
+    if _has(q, "left", "remaining", "to go") and _has(q, "balls", "overs") and not _has(q, "need"):
+        left = 120 - cur.legal
+        return f"{left} balls ({overs_str(left)} overs) are left in this innings."
+    if _has(q, "projected", "projection", "on course"):
+        rr = run_rate(cur.runs, cur.legal)
+        proj = cur.runs + round(rr * (120 - cur.legal) / 6)
+        return (
+            f"At the current run rate of {rr}, {team} would finish on about {proj} "
+            f"(now {cur.runs}/{cur.wkts} after {overs_str(cur.legal)} overs)."
+        )
+    if _has(q, "how many games", "how many matches", "which game", "game number", "games played"):
+        return (
+            f"This is game {st.game_no} of the always-live demo series; each game loops into the "
+            f"next." + (f" The previous game: {f.previous_result}." if f.previous_result else "")
+        )
     if _has(q, "won", "win", "result", "winner") and _has(q, "previous", "last game", "last match"):
         return f"The previous game ended: {f.previous_result}." if f.previous_result else None
     # Milestones across both innings of this game ("did anyone score a century" once got the

@@ -37,6 +37,9 @@ LOW_WATER = int(os.environ.get("COMMENTARY_LOW_WATER", "40"))  # refill below th
 # model: ~4 s per line vs a ball every 2.5 s) must write for a ball it can still reach in time.
 LEAD = int(os.environ.get("COMMENTARY_LEAD", "1"))
 MAX_LEN = 160
+# A CPU-capped local model writes ~2 tokens/s: a shorter line (<= 10 words, 90 chars) costs ~40%
+# fewer output tokens, so more key deliveries get their AI line in time.
+LOCAL_MAX_LEN = 90
 # Spend the model only on key deliveries (FOUR, SIX, WICKET, end of an innings); every other ball
 # gets its labelled template at once. For a CPU-only model on a burstable VM: writing a line for
 # every ball kept the model busy around the clock, used up the VM's CPU credits and slowed every
@@ -308,7 +311,7 @@ def describe(b: dict) -> str:
 # line format, so they get one key per delivery.
 LOCAL_SYSTEM = (
     "You are a lively TV cricket commentator. Each input line is '<id>: <one delivery>'. For "
-    "each delivery write ONE short, vivid sentence (max 14 words) that states exactly its Result. "
+    "each delivery write ONE short, vivid sentence (max 10 words) that states exactly its Result. "
     "The batter hits and scores runs; the bowler bowls, beats the bat and takes wickets. Use only "
     "the names and numbers given; do not invent anything. Never say four, six or boundary unless "
     "the Result says so; never say out or wicket unless the Result says so. Reply as JSON "
@@ -319,7 +322,7 @@ LOCAL_SYSTEM = (
 
 def batch_schema(seqs) -> dict:
     keys = [str(s) for s in seqs]
-    prop = {"type": "string", "minLength": 8, "maxLength": MAX_LEN}
+    prop = {"type": "string", "minLength": 8, "maxLength": LOCAL_MAX_LEN}
     return {
         "type": "object",
         "properties": {k: prop for k in keys},
@@ -401,7 +404,7 @@ class CommentaryService:
             "commentary",
             LOCAL_SYSTEM if local else SYSTEM,
             "\n".join((f"{q}: {describe(b)}" if local else ball_line(b)) for q, b in todo.items()),
-            max_tokens=60 * len(todo) if local else 6000,
+            max_tokens=40 * len(todo) if local else 6000,
             budget=30,
             json_mode=batch_schema(todo) if local else False,
         )
